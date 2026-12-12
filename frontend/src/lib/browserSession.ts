@@ -3,7 +3,7 @@
  * Zero backend HTTP calls; uploaded files stay strictly in worker memory.
  */
 
-import { buildSyntheticDemoXlsxBytes } from "./engine/demoDataset";
+import { applyCityReviewDecision } from "./engine/cityResolver";
 import { applyReviewDecision } from "./engine/orgResolver";
 import type { SchemaAdjustmentState } from "./engine/schemaDetector";
 import { validateExtension, validateFileSizeForDevice } from "./engine/security";
@@ -11,16 +11,19 @@ import {
   clearStoredSchemaAdjustments,
   computeSchemaFingerprint,
   loadStoredAliasesYaml,
+  loadStoredCityAliasesYaml,
   loadStoredSchemaAdjustments,
   saveAddedRelationship,
   saveIgnoredRelationship,
   saveStoredAliasesYaml,
+  saveStoredCityAliasesYaml,
   saveStoredColumnMask,
   saveStoredColumnType,
   saveStoredRollupExclude,
 } from "./storage";
 import type {
   AggFunc,
+  CityResolverResponse,
   ColumnClass,
   CsvParseOptions,
   EventInsightsResponse,
@@ -40,6 +43,7 @@ export interface FullAnalysisBundle {
   overview: OverviewResponse;
   eventInsights: EventInsightsResponse;
   orgResolver: OrgResolverResponse;
+  cityResolver: CityResolverResponse;
   story: StoryResponse;
 }
 
@@ -119,6 +123,7 @@ async function applySavedAdjustments(
   if (Object.keys(adj).length > 0) {
     const recomputed = await callWorker<Omit<FullAnalysisBundle, "session">>("recompute", {
       aliasesYaml: loadStoredAliasesYaml(),
+      cityAliasesYaml: loadStoredCityAliasesYaml(),
       schemaOverrides: adj,
       includeRollups,
     });
@@ -138,6 +143,7 @@ export async function analyzeUploadedFile(
 
   const buffer = await file.arrayBuffer();
   const aliasesYaml = loadStoredAliasesYaml();
+  const cityAliasesYaml = loadStoredCityAliasesYaml();
 
   const initial = await callWorker<FullAnalysisBundle>(
     "ingestFile",
@@ -145,6 +151,7 @@ export async function analyzeUploadedFile(
       filename: file.name,
       buffer,
       aliasesYaml,
+      cityAliasesYaml,
       schemaOverrides: {},
       includeRollups,
     },
@@ -158,20 +165,18 @@ export async function analyzeDemoDataset(
   includeRollups = false
 ): Promise<FullAnalysisBundle & { schemaFingerprint: string }> {
   onProgress?.({ stage: "Generating synthetic demo dataset", pct: 5 });
-  const { filename, bytes } = buildSyntheticDemoXlsxBytes();
-  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   const aliasesYaml = loadStoredAliasesYaml();
+  const cityAliasesYaml = loadStoredCityAliasesYaml();
 
   const initial = await callWorker<FullAnalysisBundle>(
-    "ingestFile",
+    "loadDemo",
     {
-      filename,
-      buffer,
       aliasesYaml,
+      cityAliasesYaml,
       schemaOverrides: {},
       includeRollups,
     },
-    { transfer: [buffer], onProgress }
+    { onProgress }
   );
   return applySavedAdjustments(initial, includeRollups);
 }
@@ -182,10 +187,12 @@ export async function reparseCsvOptions(
   includeRollups = false
 ): Promise<FullAnalysisBundle> {
   const aliasesYaml = loadStoredAliasesYaml();
+  const cityAliasesYaml = loadStoredCityAliasesYaml();
   const adj = loadStoredSchemaAdjustments(schemaFingerprint);
   return callWorker<FullAnalysisBundle>("reparseCsv", {
     options,
     aliasesYaml,
+    cityAliasesYaml,
     schemaOverrides: adj,
     includeRollups,
   });
@@ -202,6 +209,7 @@ export async function recomputeAnalytics(
 ): Promise<Omit<FullAnalysisBundle, "session">> {
   return callWorker<Omit<FullAnalysisBundle, "session">>("recompute", {
     aliasesYaml: loadStoredAliasesYaml(),
+    cityAliasesYaml: loadStoredCityAliasesYaml(),
     schemaOverrides: overrideAdj ?? loadStoredSchemaAdjustments(schemaFingerprint),
     includeRollups,
   });
@@ -306,6 +314,28 @@ export async function updateAliasesYamlText(
   return recomputeAnalytics(schemaFingerprint, includeRollups);
 }
 
+export async function submitCityReviewDecision(
+  schemaFingerprint: string,
+  action: "accept" | "reject" | "rename" | "split" | "undo" | "reset",
+  original?: string,
+  canonical?: string,
+  includeRollups = false
+): Promise<Omit<FullAnalysisBundle, "session">> {
+  const currentYaml = loadStoredCityAliasesYaml();
+  const { yamlText } = applyCityReviewDecision(currentYaml, action, original, canonical);
+  saveStoredCityAliasesYaml(yamlText);
+  return recomputeAnalytics(schemaFingerprint, includeRollups);
+}
+
+export async function updateCityAliasesYamlText(
+  schemaFingerprint: string,
+  yamlText: string,
+  includeRollups = false
+): Promise<Omit<FullAnalysisBundle, "session">> {
+  saveStoredCityAliasesYaml(yamlText);
+  return recomputeAnalytics(schemaFingerprint, includeRollups);
+}
+
 export async function queryExplorer(params: {
   table: string;
   search?: string | null;
@@ -328,6 +358,7 @@ export async function exportReportPdf(
 ): Promise<Blob> {
   const bytes = await callWorker<Uint8Array>("exportPdf", {
     aliasesYaml: loadStoredAliasesYaml(),
+    cityAliasesYaml: loadStoredCityAliasesYaml(),
     schemaOverrides: loadStoredSchemaAdjustments(schemaFingerprint),
     includeRollups,
   });

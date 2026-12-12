@@ -29,6 +29,23 @@ export interface ExplorerQueryParams {
   page?: number;
   pageSize?: number;
   maskPii?: boolean;
+  /** Optional per-column raw -> clean value lookup (e.g. cleaned city spellings) */
+  cleanValueMaps?: Record<string, Record<string, string>>;
+}
+
+function buildMappedSqlExpr(col: string, cleanMap?: Record<string, string>): string {
+  const qcol = quoteIdentifier(col);
+  if (!cleanMap) return qcol;
+  const changed = Object.entries(cleanMap).filter(([raw, clean]) => raw.trim() !== clean);
+  if (changed.length === 0) return qcol;
+  const whens = changed
+    .map(([raw, clean]) => {
+      const rEsc = raw.trim().replace(/'/g, "''");
+      const cEsc = clean.replace(/'/g, "''");
+      return `WHEN TRIM(CAST(${qcol} AS VARCHAR)) = '${rEsc}' THEN '${cEsc}'`;
+    })
+    .join(" ");
+  return `CASE ${whens} ELSE CAST(${qcol} AS VARCHAR) END`;
 }
 
 export async function queryTableExplorer(
@@ -48,18 +65,20 @@ export async function queryTableExplorer(
     page = 1,
     pageSize = 25,
     maskPii = true,
+    cleanValueMaps = {},
   } = opts;
 
   const colSet = new Set(table.columns);
   const colMetaMap = new Map(schemaCols.map((c) => [c.column, c]));
   const sqlTable = quoteIdentifier(table.sqlName);
+  const exprFor = (c: string) => buildMappedSqlExpr(c, cleanValueMaps[c]);
 
   const whereClauses: string[] = [];
   const params: Array<string | number | boolean | null> = [];
 
   if (search && search.trim()) {
     const needle = `%${search.trim()}%`;
-    const orParts = table.columns.map((c) => `CAST(${quoteIdentifier(c)} AS VARCHAR) ILIKE ?`);
+    const orParts = table.columns.map((c) => `CAST(${exprFor(c)} AS VARCHAR) ILIKE ?`);
     if (orParts.length > 0) {
       whereClauses.push(`(${orParts.join(" OR ")})`);
       for (let i = 0; i < orParts.length; i++) params.push(needle);
@@ -73,7 +92,7 @@ export async function queryTableExplorer(
     if (!colSet.has(col)) {
       throw new Error(`Unknown filter column '${col}'.`);
     }
-    const qcol = quoteIdentifier(col);
+    const qcol = exprFor(col);
     if (op === "is_null") {
       whereClauses.push(`(${qcol} IS NULL OR TRIM(CAST(${qcol} AS VARCHAR)) = '')`);
     } else if (op === "not_null") {
@@ -111,6 +130,7 @@ export async function queryTableExplorer(
       throw new Error(`Unknown group_by column '${groupBy}'.`);
     }
     const qg = quoteIdentifier(groupBy);
+    const qgExpr = exprFor(groupBy);
 
     let aggAlias = "row_count";
     let aggExpr = "COUNT(*)";
@@ -136,7 +156,7 @@ export async function queryTableExplorer(
       aggAlias = `${aggFunc}_${aggColumn}`;
     }
 
-    const countSql = `SELECT COUNT(*) AS cnt FROM (SELECT COALESCE(NULLIF(TRIM(CAST(${qg} AS VARCHAR)), ''), '(Missing)') AS grp FROM ${sqlTable} ${whereSql} GROUP BY 1)`;
+    const countSql = `SELECT COUNT(*) AS cnt FROM (SELECT COALESCE(NULLIF(TRIM(CAST(${qgExpr} AS VARCHAR)), ''), '(Missing)') AS grp FROM ${sqlTable} ${whereSql} GROUP BY 1)`;
     const countRows = await runner.query(countSql, params);
     const totalRows = Number(countRows[0]?.cnt ?? 0);
 
@@ -147,7 +167,7 @@ export async function queryTableExplorer(
       orderSql = `ORDER BY 2 ${safeDir}, 1 ASC`;
     }
 
-    const querySql = `SELECT COALESCE(NULLIF(TRIM(CAST(${qg} AS VARCHAR)), ''), '(Missing)') AS ${qg}, ${aggExpr} AS ${quoteIdentifier(
+    const querySql = `SELECT COALESCE(NULLIF(TRIM(CAST(${qgExpr} AS VARCHAR)), ''), '(Missing)') AS ${qg}, ${aggExpr} AS ${quoteIdentifier(
       aggAlias
     )} FROM ${sqlTable} ${whereSql} GROUP BY 1 ${orderSql} LIMIT ? OFFSET ?`;
 
@@ -188,10 +208,16 @@ export async function queryTableExplorer(
     if (!colSet.has(sortBy)) {
       throw new Error(`Unknown sort column '${sortBy}'.`);
     }
-    orderSql = `ORDER BY ${quoteIdentifier(sortBy)} ${safeDir} NULLS LAST`;
+    orderSql = `ORDER BY ${exprFor(sortBy)} ${safeDir} NULLS LAST`;
   }
 
-  const selectCols = table.columns.map((c) => quoteIdentifier(c)).join(", ");
+  const selectCols = table.columns
+    .map((c) => {
+      const expr = exprFor(c);
+      const q = quoteIdentifier(c);
+      return expr === q ? q : `${expr} AS ${q}`;
+    })
+    .join(", ");
   const querySql = `SELECT ${selectCols} FROM ${sqlTable} ${whereSql} ${orderSql} LIMIT ? OFFSET ?`;
   const rawRes = await runner.query(querySql, [...params, limit, offset]);
 

@@ -4,6 +4,7 @@
  */
 
 import type { ColumnSchema, EventInsightsResponse, SchemaResponse } from "../types";
+import { extractCityData, resolveCities } from "./cityResolver";
 import { extractCollegeAndUsnData, normalizeOrgName, resolveOrganizations } from "./orgResolver";
 import { maskEmail, maskPhone, maskStudentId } from "./security";
 import type { DataTable } from "./types";
@@ -77,7 +78,8 @@ export function computeEventInsights(
   metas: Array<DataTable["meta"]>,
   schema: SchemaResponse,
   aliasesYaml?: string | null,
-  includeRollups = false
+  includeRollups = false,
+  cityAliasesYaml?: string | null
 ): EventInsightsResponse {
   const excludedSet = new Set(
     includeRollups
@@ -495,12 +497,33 @@ export function computeEventInsights(
     };
   }
 
+  // 8. City split via city resolver (when city column exists)
+  let citySplit: EventInsightsResponse["city_split"] = null;
+  const cityRawCounts = extractCityData(tables, schema, activeNames);
+  if (cityRawCounts.size > 0) {
+    const resolvedCities = resolveCities(cityRawCounts, cityAliasesYaml);
+    const totalTaggedCities = resolvedCities.canonical_counts.reduce((a, b) => a + b.count, 0);
+    if (totalTaggedCities > 0) {
+      citySplit = {
+        unique_cities: resolvedCities.canonical_counts.length,
+        total_tagged_rows: totalTaggedCities,
+        unreviewed_count: resolvedCities.summary.unreviewed_count,
+        top_cities: resolvedCities.canonical_counts.slice(0, 12).map((c) => ({
+          city: c.canonical,
+          count: c.count,
+          pct: Number(((c.count / totalTaggedCities) * 100).toFixed(1)),
+        })),
+      };
+    }
+  }
+
   const supportedPanels: string[] = [];
   if (registrationsPerEvent) supportedPanels.push("registrations_per_event");
   if (registrationsOverTime) supportedPanels.push("registrations_over_time");
   if (peakPeriods) supportedPanels.push("peak_periods");
   if (repeatAttendees) supportedPanels.push("repeat_attendees");
   if (collegeSplit) supportedPanels.push("college_split");
+  if (citySplit) supportedPanels.push("city_split");
   if (departmentSplit) supportedPanels.push("department_split");
   if (attendanceConversion) supportedPanels.push("attendance_conversion");
   if (paymentConversion) supportedPanels.push("payment_conversion");
@@ -514,6 +537,7 @@ export function computeEventInsights(
     peak_periods: peakPeriods,
     repeat_attendees: repeatAttendees,
     college_split: collegeSplit,
+    city_split: citySplit,
     department_split: departmentSplit,
     attendance_conversion: attendanceConversion,
     payment_conversion: paymentConversion,

@@ -5,10 +5,12 @@
  */
 
 import { DEFAULT_ALIASES_YAML } from "./engine/defaultAliases";
+import { DEFAULT_CITY_ALIASES_YAML } from "./engine/defaultCityAliases";
 import type { SchemaAdjustmentState } from "./engine/schemaDetector";
 import type { ColumnClass, InferredRelationship } from "./types";
 
 const ALIASES_STORAGE_KEY = "lumi_analyze_aliases_yaml_v1";
+const CITY_ALIASES_STORAGE_KEY = "lumi_analyze_city_aliases_yaml_v1";
 const SCHEMA_OVERRIDES_PREFIX = "lumi_analyze_schema_adj_v1_";
 
 function hasStorage(): boolean {
@@ -29,6 +31,25 @@ export function saveStoredAliasesYaml(yamlText: string): void {
   if (!hasStorage()) return;
   try {
     window.localStorage.setItem(ALIASES_STORAGE_KEY, yamlText);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadStoredCityAliasesYaml(): string {
+  if (!hasStorage()) return DEFAULT_CITY_ALIASES_YAML;
+  try {
+    const saved = window.localStorage.getItem(CITY_ALIASES_STORAGE_KEY);
+    return saved && saved.trim() ? saved : DEFAULT_CITY_ALIASES_YAML;
+  } catch {
+    return DEFAULT_CITY_ALIASES_YAML;
+  }
+}
+
+export function saveStoredCityAliasesYaml(yamlText: string): void {
+  if (!hasStorage()) return;
+  try {
+    window.localStorage.setItem(CITY_ALIASES_STORAGE_KEY, yamlText);
   } catch {
     // ignore storage quota errors
   }

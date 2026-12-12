@@ -16,6 +16,7 @@ interface DataHubPanelProps {
   schema: SchemaResponse;
   overview: OverviewResponse;
   isSavingSchema: boolean;
+  refreshToken?: string;
   onColumnTypeChange: (table: string, column: string, type: ColumnClass) => Promise<void>;
   onMaskToggle: (table: string, column: string, mask: boolean) => Promise<void>;
   onRollupToggle: (table: string, exclude: boolean) => Promise<void>;
@@ -36,6 +37,7 @@ export function DataHubPanel({
   schema,
   overview,
   isSavingSchema,
+  refreshToken,
   onColumnTypeChange,
   onMaskToggle,
   onRollupToggle,
@@ -89,7 +91,12 @@ export function DataHubPanel({
       </div>
 
       {subTab === "explorer" && (
-        <TableExplorer sessionId={sessionId} tables={tables} schema={schema} />
+        <TableExplorer
+          sessionId={sessionId}
+          tables={tables}
+          schema={schema}
+          refreshToken={refreshToken}
+        />
       )}
 
       {subTab === "stats" && <ColumnStatsPanel overview={overview} />}

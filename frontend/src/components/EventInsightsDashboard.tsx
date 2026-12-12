@@ -239,6 +239,32 @@ export function EventInsightsDashboard({ insights }: EventInsightsDashboardProps
             />
           </section>
         )}
+
+        {insights.city_split && insights.city_split.top_cities.length > 0 && (
+          <section className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-2">
+            <div className="mb-3">
+              <h3 className="text-sm font-semibold text-slate-900">Top participating cities</h3>
+              <p className="text-xs text-slate-500">
+                {insights.city_split.unique_cities} cities across{" "}
+                {insights.city_split.total_tagged_rows.toLocaleString()} tagged registrations
+                {(insights.city_split.unreviewed_count ?? 0) > 0
+                  ? ` · ${insights.city_split.unreviewed_count} uncertain ${
+                      insights.city_split.unreviewed_count === 1 ? "spelling needs" : "spellings need"
+                    } review`
+                  : ""}
+              </p>
+            </div>
+            <HorizontalCountChart
+              data={insights.city_split.top_cities.slice(0, 10).map((c) => ({
+                label: c.city,
+                value: c.count,
+                pct: c.pct,
+              }))}
+              primaryLabel="Registrations"
+              showPct
+            />
+          </section>
+        )}
       </div>
 
       {/* Repeat Attendees Table */}

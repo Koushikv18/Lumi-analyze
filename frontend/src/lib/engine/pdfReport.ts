@@ -190,8 +190,40 @@ export function generatePdfReportBytes(
     }
   }
 
-  // 3. Data & Sheets Overview
-  sectionTitle("3. Sheets & Data Quality");
+  // 3. Clean Places Summary (when cities exist and weren't already covered in top 5 findings)
+  const citySplit = eventInsights.city_split;
+  const cityCategories = overview.top_categories.filter((c) =>
+    c.values.length > 0 && !story.findings.some((f) => f.id === "cities")
+  );
+  if (citySplit && citySplit.top_cities.length > 0 && !story.findings.some((f) => f.id === "cities")) {
+    sectionTitle("3. Cities Summary");
+    kvLine(
+      "Top Cities:",
+      citySplit.top_cities
+        .slice(0, 8)
+        .map((c) => `${c.city} (${c.count.toLocaleString()}, ${c.pct}%)`)
+        .join(", ")
+    );
+  } else if (cityCategories.length > 0) {
+    const cityCat = cityCategories.find((c) => c.column.toLowerCase().includes("city"));
+    if (cityCat) {
+      sectionTitle("3. Cities Summary");
+      kvLine(
+        `${cityCat.column}:`,
+        cityCat.values
+          .slice(0, 8)
+          .map((v) => `${v.label} (${v.count.toLocaleString()})`)
+          .join(", ")
+      );
+    }
+  }
+
+  // 4. Data & Sheets Overview
+  sectionTitle(
+    citySplit && !story.findings.some((f) => f.id === "cities")
+      ? "4. Sheets & Data Quality"
+      : "3. Sheets & Data Quality"
+  );
   const kpis = overview.kpis;
   kvLine(
     "Missing Values:",

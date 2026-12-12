@@ -14,6 +14,8 @@ import {
 import { computeEventInsights } from "../lib/engine/analyticsEvents";
 import { computeOverviewMetrics } from "../lib/engine/analyticsOverview";
 import { buildStorySummary } from "../lib/engine/analyticsStory";
+import { extractCityData, resolveCities } from "../lib/engine/cityResolver";
+import { buildSyntheticDemoXlsxBytes } from "../lib/engine/demoDataset";
 import { DuckDBSession } from "../lib/engine/duckdbEngine";
 import { queryTableExplorer } from "../lib/engine/explorer";
 import { ingestUploadedBytes, loadCsvFromBytes } from "../lib/engine/ingestion";
@@ -33,6 +35,7 @@ import {
 import type { DataTable, DeclaredForeignKey } from "../lib/engine/types";
 import type {
   AggFunc,
+  CityResolverResponse,
   CsvParseOptions,
   CsvPreviewData,
   EventInsightsResponse,
@@ -57,6 +60,7 @@ interface WorkerState {
   csvPreview: CsvPreviewData | null;
   rawCsvBytes?: Uint8Array;
   schema: SchemaResponse | null;
+  cityRawToCanonical: Record<string, string>;
 }
 
 let duckSession: DuckDBSession | null = null;
@@ -146,12 +150,14 @@ function computeAllAnalytics(
   st: WorkerState,
   aliasesYaml: string,
   schemaOverrides: SchemaOverrides | SchemaAdjustmentState,
-  includeRollups: boolean
+  includeRollups: boolean,
+  cityAliasesYaml?: string
 ): {
   schema: SchemaResponse;
   overview: OverviewResponse;
   eventInsights: EventInsightsResponse;
   orgResolver: OrgResolverResponse;
+  cityResolver: CityResolverResponse;
   story: StoryResponse;
 } {
   const schema = inferSchemaAndRelationships(
@@ -167,14 +173,16 @@ function computeAllAnalytics(
     st.metas,
     schema,
     aliasesYaml,
-    includeRollups
+    includeRollups,
+    cityAliasesYaml
   );
   const eventInsights = computeEventInsights(
     st.tables,
     st.metas,
     schema,
     aliasesYaml,
-    includeRollups
+    includeRollups,
+    cityAliasesYaml
   );
 
   const activeNames = includeRollups
@@ -205,6 +213,32 @@ function computeAllAnalytics(
     };
   }
 
+  const cityCounts = extractCityData(st.tables, schema, activeNames);
+  let cityResolver: CityResolverResponse;
+  if (cityCounts.size === 0) {
+    cityResolver = {
+      has_city_column: false,
+      items: [],
+      summary: {
+        distinct_raw: 0,
+        distinct_valid_raw: 0,
+        distinct_canonical: 0,
+        auto_merged_variants: 0,
+        unreviewed_count: 0,
+      },
+      canonical_counts: [],
+      raw_to_canonical: {},
+    };
+    st.cityRawToCanonical = {};
+  } else {
+    const resolved = resolveCities(cityCounts, cityAliasesYaml);
+    cityResolver = {
+      has_city_column: true,
+      ...resolved,
+    };
+    st.cityRawToCanonical = resolved.raw_to_canonical;
+  }
+
   const story = buildStorySummary(
     st.tables,
     st.metas,
@@ -214,7 +248,7 @@ function computeAllAnalytics(
     includeRollups
   );
 
-  return { schema, overview, eventInsights, orgResolver, story };
+  return { schema, overview, eventInsights, orgResolver, cityResolver, story };
 }
 
 function friendlyError(err: unknown): string {
@@ -232,17 +266,19 @@ self.onmessage = async (ev: MessageEvent) => {
   const { id, action, payload } = msg;
 
   try {
-    if (action === "ingestFile") {
-      const { filename, buffer, csvOptions, aliasesYaml, schemaOverrides, includeRollups } = payload as {
-        filename: string;
-        buffer: ArrayBuffer;
+    if (action === "loadDemo" || action === "ingestFile") {
+      const demo = action === "loadDemo" ? buildSyntheticDemoXlsxBytes() : null;
+      const filename = demo ? demo.filename : (payload as { filename: string }).filename;
+      const bytes = demo
+        ? demo.bytes
+        : new Uint8Array((payload as { buffer: ArrayBuffer }).buffer);
+      const { csvOptions, aliasesYaml, cityAliasesYaml, schemaOverrides, includeRollups } = payload as {
         csvOptions?: CsvParseOptions | null;
         aliasesYaml: string;
+        cityAliasesYaml?: string;
         schemaOverrides: SchemaOverrides;
         includeRollups: boolean;
       };
-
-      const bytes = new Uint8Array(buffer);
       validateExtension(filename);
       validateFileSizeForDevice(bytes.byteLength);
 
@@ -285,10 +321,17 @@ self.onmessage = async (ev: MessageEvent) => {
         csvPreview,
         rawCsvBytes: ingest.rawCsvBytes,
         schema: null,
+        cityRawToCanonical: {},
       };
 
       postProgress(id, "Detecting schema & computing analytics", 82);
-      const analytics = computeAllAnalytics(state, aliasesYaml, schemaOverrides, includeRollups);
+      const analytics = computeAllAnalytics(
+        state,
+        aliasesYaml,
+        schemaOverrides,
+        includeRollups,
+        cityAliasesYaml
+      );
       postProgress(id, "Ready", 100);
 
       self.postMessage({
@@ -307,9 +350,10 @@ self.onmessage = async (ev: MessageEvent) => {
       if (!state || !state.rawCsvBytes) {
         throw new Error("CSV source buffer is not available for re-parsing.");
       }
-      const { options, aliasesYaml, schemaOverrides, includeRollups } = payload as {
+      const { options, aliasesYaml, cityAliasesYaml, schemaOverrides, includeRollups } = payload as {
         options: CsvParseOptions;
         aliasesYaml: string;
+        cityAliasesYaml?: string;
         schemaOverrides: SchemaOverrides;
         includeRollups: boolean;
       };
@@ -336,7 +380,13 @@ self.onmessage = async (ev: MessageEvent) => {
       state.csvPreview = preview;
       state.formatLabel = detectFileTypeLabel(getExtension(state.filename)).label;
 
-      const analytics = computeAllAnalytics(state, aliasesYaml, schemaOverrides, includeRollups);
+      const analytics = computeAllAnalytics(
+        state,
+        aliasesYaml,
+        schemaOverrides,
+        includeRollups,
+        cityAliasesYaml
+      );
       postProgress(id, "Ready", 100);
       self.postMessage({
         kind: "lumi-res",
@@ -360,12 +410,19 @@ self.onmessage = async (ev: MessageEvent) => {
 
     if (action === "recompute") {
       if (!state) throw new Error("No active dataset loaded.");
-      const { aliasesYaml, schemaOverrides, includeRollups } = payload as {
+      const { aliasesYaml, cityAliasesYaml, schemaOverrides, includeRollups } = payload as {
         aliasesYaml: string;
+        cityAliasesYaml?: string;
         schemaOverrides: SchemaOverrides;
         includeRollups: boolean;
       };
-      const analytics = computeAllAnalytics(state, aliasesYaml, schemaOverrides, includeRollups);
+      const analytics = computeAllAnalytics(
+        state,
+        aliasesYaml,
+        schemaOverrides,
+        includeRollups,
+        cityAliasesYaml
+      );
       self.postMessage({ kind: "lumi-res", id, ok: true, result: analytics });
       return;
     }
@@ -390,6 +447,14 @@ self.onmessage = async (ev: MessageEvent) => {
       const dt = state.tables[table];
       if (!dt) throw new Error(`Unknown table '${table}'.`);
       const schemaCols = state.schema.tables[table] ?? [];
+      const cleanValueMaps: Record<string, Record<string, string>> = {};
+      if (Object.keys(state.cityRawToCanonical).length > 0) {
+        for (const col of schemaCols) {
+          if (col.semantic_role === "city") {
+            cleanValueMaps[col.column] = state.cityRawToCanonical;
+          }
+        }
+      }
       const res: ExplorerResponse = await queryTableExplorer(duck, {
         table: dt,
         schemaCols,
@@ -403,6 +468,7 @@ self.onmessage = async (ev: MessageEvent) => {
         page,
         pageSize,
         maskPii,
+        cleanValueMaps,
       });
       self.postMessage({ kind: "lumi-res", id, ok: true, result: res });
       return;
@@ -410,8 +476,9 @@ self.onmessage = async (ev: MessageEvent) => {
 
     if (action === "exportPdf") {
       if (!state) throw new Error("No active dataset loaded.");
-      const { aliasesYaml, schemaOverrides, includeRollups } = payload as {
+      const { aliasesYaml, cityAliasesYaml, schemaOverrides, includeRollups } = payload as {
         aliasesYaml: string;
+        cityAliasesYaml?: string;
         schemaOverrides: SchemaOverrides;
         includeRollups: boolean;
       };
@@ -419,7 +486,8 @@ self.onmessage = async (ev: MessageEvent) => {
         state,
         aliasesYaml,
         schemaOverrides,
-        includeRollups
+        includeRollups,
+        cityAliasesYaml
       );
       const pdfBytes = generatePdfReportBytes(
         state.filename,

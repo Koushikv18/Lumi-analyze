@@ -266,7 +266,7 @@ export function buildStorySummary(
     });
   }
 
-  // Finding 5: Repeat participants (or category breakdown on non-event datasets)
+  // Finding 5: Repeat participants OR Cities OR top category breakdown
   if (events.repeat_attendees && events.repeat_attendees.repeat_attendees > 0 && findings.length < 5) {
     const rep = events.repeat_attendees;
     findings.push({
@@ -283,10 +283,35 @@ export function buildStorySummary(
         pct: Number(((d.attendee_count / Math.max(1, rep.unique_attendees)) * 100).toFixed(1)),
       })),
     });
-  } else if (findings.length < 5 && overview.top_categories.length > 0) {
+  }
+  if (events.city_split && events.city_split.top_cities.length > 0 && findings.length < 5) {
+    const cty = events.city_split;
+    const topCity = cty.top_cities[0];
+    const unrev = cty.unreviewed_count ?? 0;
+    const reviewNote =
+      unrev > 0
+        ? ` ${unrev} uncertain city ${unrev === 1 ? "spelling needs" : "spellings need"} review.`
+        : "";
+    findings.push({
+      id: "cities",
+      title: "Top participating cities",
+      sentence: `${topCity.city} had the most registrations (${topCity.count.toLocaleString()}, ${topCity.pct}%) across ${cty.unique_cities} cities.${reviewNote}`,
+      chart_type: "horizontal_bar",
+      primary_label: "Registrations",
+      show_legend: false,
+      show_pct: true,
+      data: cty.top_cities.slice(0, 8).map((c) => ({
+        label: c.city,
+        value: c.count,
+        pct: c.pct,
+      })),
+    });
+  }
+  if (findings.length < 5 && overview.top_categories.length > 0) {
     for (const cat of overview.top_categories) {
       if (findings.length >= 5) break;
       if (cat.column.toLowerCase().includes("college")) continue;
+      if (events.city_split && cat.column.toLowerCase().includes("city")) continue;
       const topVal = cat.values[0];
       if (!topVal) continue;
       const totalShown = cat.values.reduce((a, b) => a + b.count, 0);

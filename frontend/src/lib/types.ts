@@ -1,3 +1,6 @@
+import type { CityResolverResponse } from "./engine/cityResolver";
+export type { CityResolvedItem, CityResolverResponse } from "./engine/cityResolver";
+
 export type ColumnClass = "id" | "date" | "category" | "number" | "text" | "personal_data";
 
 export interface TableSummary {
@@ -189,6 +192,12 @@ export interface EventInsightsResponse {
     unreviewed_count?: number;
     auto_merged_variants?: number;
     top_colleges: Array<{ college: string; count: number; pct: number }>;
+  } | null;
+  city_split?: {
+    unique_cities: number;
+    total_tagged_rows: number;
+    unreviewed_count?: number;
+    top_cities: Array<{ city: string; count: number; pct: number }>;
   } | null;
   department_split: {
     unique_departments: number;

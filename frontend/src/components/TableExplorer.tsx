@@ -27,9 +27,10 @@ interface TableExplorerProps {
   sessionId: string;
   tables: TableSummary[];
   schema: SchemaResponse;
+  refreshToken?: string;
 }
 
-export function TableExplorer({ sessionId, tables, schema }: TableExplorerProps) {
+export function TableExplorer({ sessionId, tables, schema, refreshToken }: TableExplorerProps) {
   const [selectedTable, setSelectedTable] = useState<string>(tables[0]?.name ?? "");
   const [search, setSearch] = useState<string>("");
   const [filters, setFilters] = useState<ExplorerFilter[]>([]);
@@ -85,7 +86,7 @@ export function TableExplorer({ sessionId, tables, schema }: TableExplorerProps)
         setLoading(false);
       }
     },
-    [sessionId, activeTableMeta, search, filters, sortBy, sortDir, groupBy, aggFunc, aggCol, page, maskPii]
+    [sessionId, activeTableMeta, search, filters, sortBy, sortDir, groupBy, aggFunc, aggCol, page, maskPii, refreshToken]
   );
 
   useEffect(() => {

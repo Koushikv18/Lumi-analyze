@@ -11,6 +11,7 @@ import { dump as yamlDump, load as yamlLoad } from "js-yaml";
 
 import type { OrgResolvedItem, OrgResolverResponse, SchemaResponse } from "../types";
 import { DEFAULT_ALIASES_YAML } from "./defaultAliases";
+import { CITY_ALIASES } from "./defaultCityAliases";
 import { maskEmail } from "./security";
 import type { DataTable } from "./types";
 
@@ -45,39 +46,6 @@ const ABBREVIATION_MAP: Record<string, string> = {
   mgt: "management",
   sci: "science",
   acad: "academy",
-};
-
-const CITY_ALIASES: Record<string, string> = {
-  bangalore: "Bengaluru",
-  bengaluru: "Bengaluru",
-  banglore: "Bengaluru",
-  bengalore: "Bengaluru",
-  bengalor: "Bengaluru",
-  kumbalagodu: "Bengaluru",
-  mysore: "Mysuru",
-  mysuru: "Mysuru",
-  shivamogga: "Shivamogga",
-  shimoga: "Shivamogga",
-  mangalore: "Mangaluru",
-  mangaluru: "Mangaluru",
-  belgaum: "Belagavi",
-  belagavi: "Belagavi",
-  hubli: "Hubballi",
-  hubballi: "Hubballi",
-  tumkur: "Tumakuru",
-  tumakuru: "Tumakuru",
-  chikmagalur: "Chikkamagaluru",
-  chikkamagaluru: "Chikkamagaluru",
-  bagalkot: "Bagalkot",
-  bagalkote: "Bagalkot",
-  bantakal: "Bantakal",
-  coimbatore: "Coimbatore",
-  hyderabad: "Hyderabad",
-  chennai: "Chennai",
-  pune: "Pune",
-  mumbai: "Mumbai",
-  delhi: "Delhi",
-  "abu dhabi": "Abu Dhabi",
 };
 
 const INVALID_EXACT_VALUES = new Set([

@@ -157,6 +157,29 @@ function detectSemanticRole(
     return "college";
   }
 
+  // City / Location (non-ID, non-number)
+  if (
+    detectedType !== "number" &&
+    detectedType !== "date" &&
+    detectedType !== "personal_data" &&
+    !tokens.has("id") &&
+    !tokens.has("code") &&
+    !tokens.has("pin") &&
+    !tokens.has("pincode") &&
+    !tokens.has("zip") &&
+    (tokens.has("city") ||
+      tokens.has("town") ||
+      tokens.has("hometown") ||
+      tokens.has("district") ||
+      low === "location" ||
+      low === "place" ||
+      low === "native place" ||
+      low === "city name" ||
+      low.includes("city town"))
+  ) {
+    return "city";
+  }
+
   // Department / Branch
   if (
     tokens.has("department") ||

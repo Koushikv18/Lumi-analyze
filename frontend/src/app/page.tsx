@@ -7,12 +7,14 @@ import {
   Building2,
   Calendar,
   Download,
+  MapPin,
   RotateCcw,
   ShieldCheck,
   Table2,
   Trash2,
 } from "lucide-react";
 
+import { CityResolverPanel } from "@/components/CityResolverPanel";
 import { CsvPreviewStep } from "@/components/CsvPreviewStep";
 import { DataHubPanel } from "@/components/DataHubPanel";
 import { EventInsightsDashboard } from "@/components/EventInsightsDashboard";
@@ -31,14 +33,17 @@ import {
   recomputeAnalytics,
   reparseCsvOptions,
   resetSchemaOverrides,
+  submitCityReviewDecision,
   submitOrgReviewDecision,
   toggleRollupExclusion,
   toggleSchemaColumnMask,
   updateAliasesYamlText,
+  updateCityAliasesYamlText,
   type FullAnalysisBundle,
   type ProgressUpdate,
 } from "@/lib/browserSession";
 import type {
+  CityResolverResponse,
   ColumnClass,
   CsvParseOptions,
   EventInsightsResponse,
@@ -50,6 +55,7 @@ import type {
 } from "@/lib/types";
 
 type ActiveTab = "story" | "events" | "colleges" | "data";
+type PlacesSubTab = "orgs" | "cities";
 
 export default function HomePage() {
   const [session, setSession] = useState<UploadSession | null>(null);
@@ -58,6 +64,7 @@ export default function HomePage() {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [eventInsights, setEventInsights] = useState<EventInsightsResponse | null>(null);
   const [orgResolver, setOrgResolver] = useState<OrgResolverResponse | null>(null);
+  const [cityResolver, setCityResolver] = useState<CityResolverResponse | null>(null);
   const [story, setStory] = useState<StoryResponse | null>(null);
 
   const [pendingCsvBundle, setPendingCsvBundle] = useState<FullAnalysisBundle | null>(null);
@@ -70,6 +77,7 @@ export default function HomePage() {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("story");
+  const [placesSubTab, setPlacesSubTab] = useState<PlacesSubTab>("orgs");
   const [includeRollups, setIncludeRollups] = useState<boolean>(false);
 
   const applyAnalyticsBundle = (data: Omit<FullAnalysisBundle, "session">) => {
@@ -77,6 +85,7 @@ export default function HomePage() {
     setOverview(data.overview);
     setEventInsights(data.eventInsights);
     setOrgResolver(data.orgResolver);
+    setCityResolver(data.cityResolver);
     setStory(data.story);
   };
 
@@ -95,6 +104,11 @@ export default function HomePage() {
     setSession(res.session);
     applyAnalyticsBundle(res);
     setActiveTab("story");
+    if (!res.orgResolver.has_org_column && res.cityResolver.has_city_column) {
+      setPlacesSubTab("cities");
+    } else {
+      setPlacesSubTab("orgs");
+    }
   };
 
   const handleUpload = async (file: File) => {
@@ -166,6 +180,7 @@ export default function HomePage() {
     setOverview(null);
     setEventInsights(null);
     setOrgResolver(null);
+    setCityResolver(null);
     setStory(null);
     setUploadError(null);
     setIncludeRollups(false);
@@ -316,7 +331,42 @@ export default function HomePage() {
     }
   };
 
-  const unreviewedCount = orgResolver?.summary.unreviewed_count ?? 0;
+  const handleCityDecision = async (payload: {
+    action: "accept" | "reject" | "rename" | "split" | "undo" | "reset";
+    original?: string;
+    canonical?: string;
+  }) => {
+    setIsMutating(true);
+    try {
+      const updated = await submitCityReviewDecision(
+        schemaFingerprint,
+        payload.action,
+        payload.original,
+        payload.canonical,
+        includeRollups
+      );
+      applyAnalyticsBundle(updated);
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleCityYamlSaved = async (yamlText: string) => {
+    setIsMutating(true);
+    try {
+      const updated = await updateCityAliasesYamlText(schemaFingerprint, yamlText, includeRollups);
+      applyAnalyticsBundle(updated);
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const orgUnreviewed = orgResolver?.summary.unreviewed_count ?? 0;
+  const cityUnreviewed = cityResolver?.summary.unreviewed_count ?? 0;
+  const totalPlacesUnreviewed = orgUnreviewed + cityUnreviewed;
+  const cityRefreshToken = cityResolver
+    ? `${cityResolver.summary.distinct_canonical}_${cityResolver.summary.auto_merged_variants}`
+    : "";
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -416,7 +466,7 @@ export default function HomePage() {
           />
         )}
 
-        {session && overview && schema && eventInsights && orgResolver && story && (
+        {session && overview && schema && eventInsights && orgResolver && cityResolver && story && (
           <div>
             {/* Four Navigation Tabs */}
             <nav
@@ -460,7 +510,7 @@ export default function HomePage() {
               >
                 <Building2 className="h-4 w-4" />
                 Colleges
-                {unreviewedCount > 0 && (
+                {totalPlacesUnreviewed > 0 && (
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
                       activeTab === "colleges"
@@ -468,7 +518,7 @@ export default function HomePage() {
                         : "bg-indigo-50 text-indigo-700"
                     }`}
                   >
-                    {unreviewedCount}
+                    {totalPlacesUnreviewed}
                   </span>
                 )}
               </button>
@@ -497,20 +547,65 @@ export default function HomePage() {
             {activeTab === "story" && (
               <StoryDashboard
                 story={story}
-                unreviewedCollegesCount={unreviewedCount}
-                onOpenColleges={() => setActiveTab("colleges")}
+                unreviewedCollegesCount={orgUnreviewed}
+                onOpenColleges={() => {
+                  setPlacesSubTab("orgs");
+                  setActiveTab("colleges");
+                }}
               />
             )}
 
             {activeTab === "events" && <EventInsightsDashboard insights={eventInsights} />}
 
             {activeTab === "colleges" && (
-              <OrgResolverPanel
-                resolver={orgResolver}
-                isSaving={isMutating}
-                onDecision={handleOrgDecision}
-                onYamlSaved={handleOrgYamlSaved}
-              />
+              <div className="space-y-4">
+                {cityResolver.has_city_column && (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+                    <button
+                      type="button"
+                      onClick={() => setPlacesSubTab("orgs")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                        placesSubTab === "orgs"
+                          ? "bg-slate-900 text-white"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      <Building2 className="h-3.5 w-3.5" />
+                      Colleges{orgUnreviewed > 0 ? ` (${orgUnreviewed})` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPlacesSubTab("cities")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                        placesSubTab === "cities"
+                          ? "bg-slate-900 text-white"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      <MapPin className="h-3.5 w-3.5" />
+                      Cities{cityUnreviewed > 0 ? ` (${cityUnreviewed})` : ""}
+                    </button>
+                  </div>
+                )}
+
+                {(!cityResolver.has_city_column || placesSubTab === "orgs") && (
+                  <OrgResolverPanel
+                    resolver={orgResolver}
+                    isSaving={isMutating}
+                    onDecision={handleOrgDecision}
+                    onYamlSaved={handleOrgYamlSaved}
+                  />
+                )}
+
+                {cityResolver.has_city_column && placesSubTab === "cities" && (
+                  <CityResolverPanel
+                    resolver={cityResolver}
+                    isSaving={isMutating}
+                    onDecision={handleCityDecision}
+                    onYamlSaved={handleCityYamlSaved}
+                  />
+                )}
+              </div>
             )}
 
             {activeTab === "data" && (
@@ -520,6 +615,7 @@ export default function HomePage() {
                 schema={schema}
                 overview={overview}
                 isSavingSchema={isMutating}
+                refreshToken={cityRefreshToken}
                 onColumnTypeChange={handleColumnTypeChange}
                 onMaskToggle={handleMaskToggle}
                 onRollupToggle={handleRollupToggle}

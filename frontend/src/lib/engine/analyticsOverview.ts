@@ -4,6 +4,7 @@
  */
 
 import type { OverviewResponse, SchemaResponse } from "../types";
+import { extractCityData, normalizeCityName, resolveCities } from "./cityResolver";
 import { extractCollegeAndUsnData, normalizeOrgName, resolveOrganizations } from "./orgResolver";
 import { applyColumnMask } from "./security";
 import type { DataTable } from "./types";
@@ -54,7 +55,8 @@ export function computeOverviewMetrics(
   metas: Array<DataTable["meta"]>,
   schema: SchemaResponse,
   aliasesYaml?: string | null,
-  includeRollups = false
+  includeRollups = false,
+  cityAliasesYaml?: string | null
 ): OverviewResponse {
   const excludedSet = new Set(
     includeRollups
@@ -64,7 +66,7 @@ export function computeOverviewMetrics(
   const activeMetas = metas.filter((m) => !excludedSet.has(m.name));
   const activeNames = activeMetas.map((m) => m.name);
 
-  // Pre-resolve college canonical names if any college column exists
+  // Pre-resolve college & city canonical names
   const hasCollege = activeNames.some((n) =>
     (schema.tables[n] ?? []).some((c) => c.semantic_role === "college")
   );
@@ -77,6 +79,22 @@ export function computeOverviewMetrics(
       orgUnreviewedCount = resolved.summary.unreviewed_count;
       for (const item of resolved.items) {
         orgRawToCanon.set(item.original, item.canonical);
+      }
+    }
+  }
+
+  const hasCity = activeNames.some((n) =>
+    (schema.tables[n] ?? []).some((c) => c.semantic_role === "city")
+  );
+  const cityRawToCanon = new Map<string, string>();
+  let cityUnreviewedCount = 0;
+  if (hasCity) {
+    const cityCounts = extractCityData(tables, schema, activeNames);
+    if (cityCounts.size > 0) {
+      const resolvedCities = resolveCities(cityCounts, cityAliasesYaml);
+      cityUnreviewedCount = resolvedCities.summary.unreviewed_count;
+      for (const item of resolvedCities.items) {
+        cityRawToCanon.set(item.original, item.canonical);
       }
     }
   }
@@ -196,10 +214,15 @@ export function computeOverviewMetrics(
               .map(([period, count]) => ({ period, count })),
           });
         }
-      } else if (colSchema.type === "category" || colSchema.semantic_role === "college") {
+      } else if (
+        colSchema.type === "category" ||
+        colSchema.semantic_role === "college" ||
+        colSchema.semantic_role === "city"
+      ) {
         if (colSchema.mask_by_default) continue;
         const valCounts = new Map<string, number>();
         const isCollege = colSchema.semantic_role === "college";
+        const isCity = colSchema.semantic_role === "city";
 
         for (const row of dt.rows) {
           const raw = row[colSchema.column];
@@ -211,6 +234,11 @@ export function computeOverviewMetrics(
             const norg = normalizeOrgName(s);
             if (norg.isInvalid) continue;
             const canon = orgRawToCanon.get(s) ?? s;
+            valCounts.set(canon, (valCounts.get(canon) ?? 0) + 1);
+          } else if (isCity) {
+            const nc = normalizeCityName(s);
+            if (nc.isInvalid) continue;
+            const canon = cityRawToCanon.get(s) ?? s;
             valCounts.set(canon, (valCounts.get(canon) ?? 0) + 1);
           } else {
             const safeLabel = String(applyColumnMask(s, colSchema, colSchema.column) ?? s);
@@ -224,6 +252,7 @@ export function computeOverviewMetrics(
             column: colSchema.column,
             unique_count: valCounts.size,
             ...(isCollege ? { unreviewed_count: orgUnreviewedCount } : {}),
+            ...(isCity ? { unreviewed_count: cityUnreviewedCount } : {}),
             values: Array.from(valCounts.entries())
               .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
               .slice(0, 8)
