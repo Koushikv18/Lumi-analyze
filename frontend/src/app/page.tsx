@@ -3,10 +3,10 @@
 import { useState } from "react";
 import {
   BarChart3,
+  BookOpen,
   Building2,
   Calendar,
   Download,
-  GitBranch,
   RotateCcw,
   ShieldCheck,
   Table2,
@@ -14,11 +14,10 @@ import {
 } from "lucide-react";
 
 import { CsvPreviewStep } from "@/components/CsvPreviewStep";
+import { DataHubPanel } from "@/components/DataHubPanel";
 import { EventInsightsDashboard } from "@/components/EventInsightsDashboard";
 import { OrgResolverPanel } from "@/components/OrgResolverPanel";
-import { OverviewDashboard } from "@/components/OverviewDashboard";
-import { SchemaInspector } from "@/components/SchemaInspector";
-import { TableExplorer } from "@/components/TableExplorer";
+import { StoryDashboard } from "@/components/StoryDashboard";
 import { UploadPanel } from "@/components/UploadPanel";
 import {
   addUserRelationship,
@@ -46,10 +45,11 @@ import type {
   OrgResolverResponse,
   OverviewResponse,
   SchemaResponse,
+  StoryResponse,
   UploadSession,
 } from "@/lib/types";
 
-type ActiveTab = "overview" | "events" | "orgs" | "explorer" | "schema";
+type ActiveTab = "story" | "events" | "colleges" | "data";
 
 export default function HomePage() {
   const [session, setSession] = useState<UploadSession | null>(null);
@@ -58,6 +58,7 @@ export default function HomePage() {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [eventInsights, setEventInsights] = useState<EventInsightsResponse | null>(null);
   const [orgResolver, setOrgResolver] = useState<OrgResolverResponse | null>(null);
+  const [story, setStory] = useState<StoryResponse | null>(null);
 
   const [pendingCsvBundle, setPendingCsvBundle] = useState<FullAnalysisBundle | null>(null);
   const [isReparsingCsv, setIsReparsingCsv] = useState(false);
@@ -68,8 +69,7 @@ export default function HomePage() {
   const [isMutating, setIsMutating] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
-  const [selectedTable, setSelectedTable] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("story");
   const [includeRollups, setIncludeRollups] = useState<boolean>(false);
 
   const applyAnalyticsBundle = (data: Omit<FullAnalysisBundle, "session">) => {
@@ -77,6 +77,7 @@ export default function HomePage() {
     setOverview(data.overview);
     setEventInsights(data.eventInsights);
     setOrgResolver(data.orgResolver);
+    setStory(data.story);
   };
 
   const applyFullBundle = (
@@ -92,20 +93,19 @@ export default function HomePage() {
     }
 
     setSession(res.session);
-    setSelectedTable(res.session.tables[0]?.name ?? "");
     applyAnalyticsBundle(res);
-    setActiveTab("overview");
+    setActiveTab("story");
   };
 
   const handleUpload = async (file: File) => {
     setIsUploading(true);
     setUploadError(null);
-    setProgress({ stage: "Preparing browser workspace", pct: 2 });
+    setProgress({ stage: "Opening file", pct: 2 });
     try {
       const res = await analyzeUploadedFile(file, (p) => setProgress(p), includeRollups);
       applyFullBundle(res);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Failed to load database.");
+      setUploadError(err instanceof Error ? err.message : "Could not read this file.");
     } finally {
       setIsUploading(false);
       setProgress(null);
@@ -115,12 +115,12 @@ export default function HomePage() {
   const handleLoadDemo = async () => {
     setIsUploading(true);
     setUploadError(null);
-    setProgress({ stage: "Generating synthetic demo workbook", pct: 5 });
+    setProgress({ stage: "Loading demo dataset", pct: 5 });
     try {
       const res = await analyzeDemoDataset((p) => setProgress(p), includeRollups);
       applyFullBundle(res);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Failed to load demo dataset.");
+      setUploadError(err instanceof Error ? err.message : "Could not load demo dataset.");
     } finally {
       setIsUploading(false);
       setProgress(null);
@@ -134,7 +134,7 @@ export default function HomePage() {
       const updated = await reparseCsvOptions(opts, schemaFingerprint, includeRollups);
       setPendingCsvBundle(updated);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Failed to re-parse CSV.");
+      setUploadError(err instanceof Error ? err.message : "Failed to re-read CSV.");
     } finally {
       setIsReparsingCsv(false);
     }
@@ -150,10 +150,9 @@ export default function HomePage() {
         requires_csv_confirmation: false,
       };
       setSession(s);
-      setSelectedTable(s.tables[0]?.name ?? "");
       applyAnalyticsBundle(pendingCsvBundle);
       setPendingCsvBundle(null);
-      setActiveTab("overview");
+      setActiveTab("story");
     } finally {
       setIsReparsingCsv(false);
     }
@@ -167,9 +166,10 @@ export default function HomePage() {
     setOverview(null);
     setEventInsights(null);
     setOrgResolver(null);
+    setStory(null);
     setUploadError(null);
     setIncludeRollups(false);
-    setActiveTab("overview");
+    setActiveTab("story");
   };
 
   const handleToggleIncludeRollups = async (next: boolean) => {
@@ -193,7 +193,7 @@ export default function HomePage() {
       const a = document.createElement("a");
       a.href = url;
       const base = session.filename.replace(/\.[^.]+$/, "");
-      a.download = `lumi-analyze-report-${base}.pdf`;
+      a.download = `lumi-analyze-story-${base}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -316,8 +316,6 @@ export default function HomePage() {
     }
   };
 
-  const showEventsTab = Boolean(eventInsights?.is_event_dataset);
-  const showOrgsTab = Boolean(orgResolver?.has_org_column);
   const unreviewedCount = orgResolver?.summary.unreviewed_count ?? 0;
 
   return (
@@ -326,19 +324,19 @@ export default function HomePage() {
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
               <BarChart3 className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-base font-bold tracking-tight text-slate-900">Lumi-Analyze</h1>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                  <ShieldCheck className="h-3 w-3" />
-                  Browser-Only DuckDB-WASM
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
+                  <ShieldCheck className="h-3 w-3 text-indigo-600" />
+                  Your file never leaves your device
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                100% local in-browser database &amp; event analyzer — zero server uploads
+                Understand event registrations and spreadsheets in seconds
               </p>
             </div>
           </div>
@@ -346,10 +344,10 @@ export default function HomePage() {
           {session && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
-                {session.filename} · {session.format} · {session.total_rows.toLocaleString()} rows
+                {session.filename} · {session.total_rows.toLocaleString()} rows
               </span>
 
-              {overview && overview.excluded_rollups.length > 0 && (
+              {overview && (overview.excluded_rollups.length > 0 || includeRollups) && (
                 <button
                   type="button"
                   onClick={() => void handleToggleIncludeRollups(!includeRollups)}
@@ -359,7 +357,7 @@ export default function HomePage() {
                       : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                   }`}
                 >
-                  {includeRollups ? "Including Rollups" : "Rollups Excluded"}
+                  {includeRollups ? "Summary sheet included" : "Summary sheet not counted twice"}
                 </button>
               )}
 
@@ -367,7 +365,7 @@ export default function HomePage() {
                 type="button"
                 disabled={isExportingPdf}
                 onClick={() => void handleExportPdf()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
                 {isExportingPdf ? "Exporting PDF..." : "Export PDF"}
@@ -376,7 +374,7 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => void handleResetSession()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 New File
@@ -391,10 +389,10 @@ export default function HomePage() {
           <div className="py-8">
             <div className="mx-auto mb-8 max-w-2xl text-center">
               <h2 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-                Analyze spreadsheets &amp; databases privately in your browser
+                Turn raw registration sheets into clear answers
               </h2>
               <p className="mt-2 text-sm text-slate-600">
-                Drop any CSV, XLSX, JSON, Apache Parquet, or SQLite file. Runs completely offline in a Web Worker using DuckDB-WASM and sql.js — rows stay in memory and PII is masked by default.
+                Drop an Excel workbook, CSV, JSON, Parquet, or SQLite file. Personal emails, names, phones, and student IDs are hidden automatically.
               </p>
             </div>
             <UploadPanel
@@ -418,88 +416,74 @@ export default function HomePage() {
           />
         )}
 
-        {session && overview && schema && eventInsights && orgResolver && (
+        {session && overview && schema && eventInsights && orgResolver && story && (
           <div>
-            {/* Navigation Tabs */}
-            <nav className="mb-6 flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+            {/* Four Navigation Tabs */}
+            <nav
+              aria-label="Primary sections"
+              className="mb-6 flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3"
+            >
               <button
                 type="button"
-                onClick={() => setActiveTab("overview")}
+                onClick={() => setActiveTab("story")}
                 className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
-                  activeTab === "overview"
-                    ? "bg-indigo-600 text-white shadow-sm"
+                  activeTab === "story"
+                    ? "bg-indigo-600 text-white shadow-xs"
                     : "bg-white text-slate-700 hover:bg-slate-100"
                 }`}
               >
-                <BarChart3 className="h-4 w-4" />
-                Overview
+                <BookOpen className="h-4 w-4" />
+                Story
               </button>
-
-              {showEventsTab && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("events")}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
-                    activeTab === "events"
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "bg-white text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  <Calendar className="h-4 w-4" />
-                  Event Insights
-                </button>
-              )}
-
-              {showOrgsTab && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("orgs")}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
-                    activeTab === "orgs"
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "bg-white text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  <Building2 className="h-4 w-4" />
-                  Organizations
-                  {unreviewedCount > 0 && (
-                    <span
-                      className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
-                        activeTab === "orgs"
-                          ? "bg-white/20 text-white"
-                          : "bg-amber-100 text-amber-800"
-                      }`}
-                    >
-                      {unreviewedCount}
-                    </span>
-                  )}
-                </button>
-              )}
 
               <button
                 type="button"
-                onClick={() => setActiveTab("explorer")}
+                onClick={() => setActiveTab("events")}
                 className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
-                  activeTab === "explorer"
-                    ? "bg-indigo-600 text-white shadow-sm"
+                  activeTab === "events"
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                <Calendar className="h-4 w-4" />
+                Events
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("colleges")}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                  activeTab === "colleges"
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                <Building2 className="h-4 w-4" />
+                Colleges
+                {unreviewedCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
+                      activeTab === "colleges"
+                        ? "bg-white/20 text-white"
+                        : "bg-indigo-50 text-indigo-700"
+                    }`}
+                  >
+                    {unreviewedCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("data")}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                  activeTab === "data"
+                    ? "bg-indigo-600 text-white shadow-xs"
                     : "bg-white text-slate-700 hover:bg-slate-100"
                 }`}
               >
                 <Table2 className="h-4 w-4" />
-                Explorer
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab("schema")}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
-                  activeTab === "schema"
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : "bg-white text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                <GitBranch className="h-4 w-4" />
-                Schema ({Object.keys(schema.tables).length})
+                Data
               </button>
 
               {isMutating && (
@@ -510,23 +494,17 @@ export default function HomePage() {
               )}
             </nav>
 
-            {activeTab === "overview" && (
-              <OverviewDashboard
-                overview={overview}
-                tables={session.tables}
-                selectedTable={selectedTable}
-                onSelectTable={(t) => {
-                  setSelectedTable(t);
-                  setActiveTab("explorer");
-                }}
+            {activeTab === "story" && (
+              <StoryDashboard
+                story={story}
+                unreviewedCollegesCount={unreviewedCount}
+                onOpenColleges={() => setActiveTab("colleges")}
               />
             )}
 
-            {activeTab === "events" && showEventsTab && (
-              <EventInsightsDashboard insights={eventInsights} />
-            )}
+            {activeTab === "events" && <EventInsightsDashboard insights={eventInsights} />}
 
-            {activeTab === "orgs" && showOrgsTab && (
+            {activeTab === "colleges" && (
               <OrgResolverPanel
                 resolver={orgResolver}
                 isSaving={isMutating}
@@ -535,25 +513,19 @@ export default function HomePage() {
               />
             )}
 
-            {activeTab === "explorer" && (
-              <TableExplorer
+            {activeTab === "data" && (
+              <DataHubPanel
                 sessionId={session.session_id}
                 tables={session.tables}
                 schema={schema}
-              />
-            )}
-
-            {activeTab === "schema" && (
-              <SchemaInspector
-                tables={session.tables}
-                schema={schema}
-                isSaving={isMutating}
+                overview={overview}
+                isSavingSchema={isMutating}
                 onColumnTypeChange={handleColumnTypeChange}
                 onMaskToggle={handleMaskToggle}
                 onRollupToggle={handleRollupToggle}
                 onAddRelationship={handleAddRel}
                 onIgnoreRelationship={handleIgnoreRel}
-                onReset={handleResetSchema}
+                onResetSchema={handleResetSchema}
               />
             )}
           </div>

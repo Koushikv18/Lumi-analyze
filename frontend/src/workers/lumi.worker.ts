@@ -13,6 +13,7 @@ import {
 
 import { computeEventInsights } from "../lib/engine/analyticsEvents";
 import { computeOverviewMetrics } from "../lib/engine/analyticsOverview";
+import { buildStorySummary } from "../lib/engine/analyticsStory";
 import { DuckDBSession } from "../lib/engine/duckdbEngine";
 import { queryTableExplorer } from "../lib/engine/explorer";
 import { ingestUploadedBytes, loadCsvFromBytes } from "../lib/engine/ingestion";
@@ -40,6 +41,7 @@ import type {
   OrgResolverResponse,
   OverviewResponse,
   SchemaResponse,
+  StoryResponse,
   UploadSession,
 } from "../lib/types";
 
@@ -150,6 +152,7 @@ function computeAllAnalytics(
   overview: OverviewResponse;
   eventInsights: EventInsightsResponse;
   orgResolver: OrgResolverResponse;
+  story: StoryResponse;
 } {
   const schema = inferSchemaAndRelationships(
     st.tables,
@@ -202,7 +205,16 @@ function computeAllAnalytics(
     };
   }
 
-  return { schema, overview, eventInsights, orgResolver };
+  const story = buildStorySummary(
+    st.tables,
+    st.metas,
+    schema,
+    overview,
+    eventInsights,
+    includeRollups
+  );
+
+  return { schema, overview, eventInsights, orgResolver, story };
 }
 
 function friendlyError(err: unknown): string {
@@ -403,7 +415,7 @@ self.onmessage = async (ev: MessageEvent) => {
         schemaOverrides: SchemaOverrides;
         includeRollups: boolean;
       };
-      const { schema, overview, eventInsights } = computeAllAnalytics(
+      const { schema, overview, eventInsights, story } = computeAllAnalytics(
         state,
         aliasesYaml,
         schemaOverrides,
@@ -414,7 +426,8 @@ self.onmessage = async (ev: MessageEvent) => {
         state.formatLabel,
         schema,
         overview,
-        eventInsights
+        eventInsights,
+        story
       );
       postWorkerMessage(
         { kind: "lumi-res", id, ok: true, result: pdfBytes },

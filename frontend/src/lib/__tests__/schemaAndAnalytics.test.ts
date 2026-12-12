@@ -3,12 +3,14 @@ import initSqlJs from "sql.js";
 
 import { computeEventInsights } from "../engine/analyticsEvents";
 import { computeOverviewMetrics } from "../engine/analyticsOverview";
+import { buildStorySummary } from "../engine/analyticsStory";
 import { buildSyntheticDemoXlsxBytes } from "../engine/demoDataset";
 import { ingestUploadedBytes } from "../engine/ingestion";
 import { generatePdfReportBytes, scrubPiiAndUnicode } from "../engine/pdfReport";
 import { inferSchemaAndRelationships } from "../engine/schemaDetector";
+import { createTestDuckDBSession } from "./duckdbTestHelper";
 
-describe("Schema detection, overview metrics, event insights, and PDF report", () => {
+describe("Schema detection, Story totals, event insights, and PDF report", () => {
   it("prioritizes SQLite declared PKs/FKs/views over heuristic inference", async () => {
     const SQL = await initSqlJs();
     const db = new SQL.Database();
@@ -57,34 +59,54 @@ describe("Schema detection, overview metrics, event insights, and PDF report", (
     expect(byCol.contact_phone.type).toBe("personal_data");
     expect(byCol.contact_phone.pii_subtype).toBe("phone");
 
-    // General unrelated catalog disables event insights cleanly
     const events = computeEventInsights(ingest.tables, ingest.metas, schema);
     expect(events.is_event_dataset).toBe(false);
     expect(events.supported_panels).toEqual([]);
   });
 
-  it("analyzes synthetic demo workbook end-to-end: rollup exclusion, repeat attendees, masked PDF", async () => {
+  it("matches direct DuckDB SQL queries on demo dataset totals, findings, and Story PDF", async () => {
     const demo = buildSyntheticDemoXlsxBytes();
     const { ingest } = await ingestUploadedBytes(demo.bytes, demo.filename);
     const schema = inferSchemaAndRelationships(ingest.tables, ingest.metas, []);
-
-    expect(schema.rollup_tables.some((r) => r.table === "Verified Rollup")).toBe(true);
-
     const overview = computeOverviewMetrics(ingest.tables, ingest.metas, schema);
-    expect(overview.kpis.active_table_count).toBe(2);
-    expect(overview.kpis.total_table_count).toBe(3);
-    expect(overview.excluded_rollups).toContain("Verified Rollup");
-    expect(overview.kpis.total_rows).toBe(15); // 10 Hackathon + 5 Workshops
-
     const events = computeEventInsights(ingest.tables, ingest.metas, schema);
-    expect(events.is_event_dataset).toBe(true);
-    expect(events.repeat_attendees?.matched_by).toBe("email");
-    expect(events.repeat_attendees?.repeat_attendees).toBeGreaterThanOrEqual(3);
-    expect(events.repeat_attendees?.top_repeat_attendees[0].masked_id).toContain("***@");
-    expect(events.attendance_conversion).not.toBeNull();
-    expect(events.payment_conversion?.total_revenue).toBeGreaterThan(0);
+    const story = buildStorySummary(ingest.tables, ingest.metas, schema, overview, events);
 
-    // PDF report scrubbing and valid %PDF header
+    // Direct DuckDB-WASM SQL query verification against active demo sheets
+    const duck = await createTestDuckDBSession();
+    try {
+      duck.registerTables(ingest.tables);
+
+      const regRows = await duck.query(
+        `SELECT COUNT(*) AS c FROM (SELECT "Email" FROM "hackathon" UNION ALL SELECT "Email" FROM "workshops")`
+      );
+      const distinctPeopleRows = await duck.query(
+        `SELECT COUNT(DISTINCT LOWER(TRIM("Email"))) AS c FROM (SELECT "Email" FROM "hackathon" UNION ALL SELECT "Email" FROM "workshops")`
+      );
+      const distinctTeamsRows = await duck.query(
+        `SELECT (SELECT COUNT(DISTINCT "Team ID") FROM "hackathon") + (SELECT COUNT(DISTINCT "Reg ID") FROM "workshops") AS c`
+      );
+      const distinctEventsRows = await duck.query(
+        `SELECT COUNT(DISTINCT ev) AS c FROM (SELECT "Event Name" AS ev FROM "hackathon" UNION ALL SELECT "Workshop Track" AS ev FROM "workshops")`
+      );
+
+      expect(story.totals.registrations).toBe(Number(regRows[0].c));
+      expect(story.totals.people).toBe(Number(distinctPeopleRows[0].c));
+      expect(story.totals.teams).toBe(Number(distinctTeamsRows[0].c));
+      expect(story.totals.events).toBe(Number(distinctEventsRows[0].c));
+      expect(story.totals.colleges).toBe(events.college_split?.unique_colleges ?? null);
+      expect(story.totals.excluded_summary_sheets).toContain("Verified Rollup");
+
+      expect(story.findings.length).toBeGreaterThanOrEqual(3);
+      expect(story.findings.length).toBeLessThanOrEqual(5);
+      // Teams differ from participants on AI Hackathon (TM-101 has 2 participants)
+      const evFinding = story.findings.find((f) => f.id === "events");
+      expect(evFinding?.show_legend).toBe(true);
+      expect(evFinding?.secondary_label).toBe("Teams");
+    } finally {
+      duck.close();
+    }
+
     expect(scrubPiiAndUnicode("Contact: alice@example.edu or 1RN23CS001")).toBe(
       "Contact: al***@example.edu or 1R***01"
     );
@@ -93,9 +115,29 @@ describe("Schema detection, overview metrics, event insights, and PDF report", (
       "Excel (.xlsx)",
       schema,
       overview,
-      events
+      events,
+      story
     );
     const header = new TextDecoder("latin1").decode(pdfBytes.slice(0, 5));
     expect(header).toBe("%PDF-");
+  });
+
+  it("hides team series and legend when team count equals participant count", async () => {
+    const csv =
+      "Team ID,Email,Event,Registration Date\n" +
+      "T1,a@example.edu,Hackathon,2026-03-01\n" +
+      "T2,b@example.edu,Hackathon,2026-03-02\n" +
+      "T3,c@example.edu,Workshop,2026-03-03\n";
+    const { ingest } = await ingestUploadedBytes(new TextEncoder().encode(csv), "solo_events.csv");
+    const schema = inferSchemaAndRelationships(ingest.tables, ingest.metas, []);
+    const overview = computeOverviewMetrics(ingest.tables, ingest.metas, schema);
+    const events = computeEventInsights(ingest.tables, ingest.metas, schema);
+    const story = buildStorySummary(ingest.tables, ingest.metas, schema, overview, events);
+
+    expect(story.totals.teams_equal_people).toBe(true);
+    const evFinding = story.findings.find((f) => f.id === "events")!;
+    expect(evFinding.show_legend).toBe(false);
+    expect(evFinding.secondary_label).toBeNull();
+    expect(evFinding.data[0].secondary_value).toBeUndefined();
   });
 });

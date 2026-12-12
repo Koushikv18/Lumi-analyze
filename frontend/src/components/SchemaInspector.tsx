@@ -67,10 +67,10 @@ export function SchemaInspector({
             <div>
               <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-950">
                 <GitMerge className="h-4 w-4 text-amber-700" />
-                Rollup / Subset Tables Detected
+                Summary sheet not counted twice
               </h3>
               <p className="mt-0.5 text-xs text-amber-800">
-                These tables overlap heavily with other tables and are excluded from aggregate totals by default to prevent double-counting.
+                These sheets overlap with your main event sheets and are left out of totals by default so people aren&apos;t counted twice.
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -99,9 +99,9 @@ export function SchemaInspector({
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Detected Column Schema</h2>
+            <h2 className="text-lg font-semibold text-slate-900">Columns</h2>
             <p className="text-sm text-slate-500">
-              Review automatic classifications and adjust any column type or PII masking rule.
+              Review detected column types and adjust what personal info is hidden.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -135,11 +135,11 @@ export function SchemaInspector({
             <thead>
               <tr className="border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <th className="py-2.5 pr-4">Column</th>
-                <th className="py-2.5 pr-4">Classification</th>
-                <th className="py-2.5 pr-4">Semantic Hint</th>
+                <th className="py-2.5 pr-4">Type</th>
+                <th className="py-2.5 pr-4">Role</th>
                 <th className="py-2.5 pr-4">Missing</th>
                 <th className="py-2.5 pr-4">Unique</th>
-                <th className="py-2.5">Mask PII</th>
+                <th className="py-2.5">Hide personal info</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -233,17 +233,17 @@ export function SchemaInspector({
           <div>
             <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900">
               <Link2 className="h-4 w-4 text-indigo-600" />
-              Table Relationships ({schema.relationships.length})
+              Links Between Sheets ({schema.relationships.length})
               {schema.relationship_source && (
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                   {schema.relationship_source === "declared"
-                    ? "from database metadata"
-                    : "inferred"}
+                    ? "from database"
+                    : "matched automatically"}
                 </span>
               )}
             </h3>
             <p className="text-xs text-slate-500">
-              Declared database foreign keys take precedence; inference runs only when none are declared.
+              Database links are read first when available; matching columns are linked otherwise.
             </p>
           </div>
         </div>

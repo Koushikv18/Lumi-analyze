@@ -104,20 +104,20 @@ export function UploadPanel({
 
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 text-xs text-slate-600">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1">
-            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
-            CSV &amp; multi-sheet XLSX
+            <FileSpreadsheet className="h-3.5 w-3.5 text-indigo-600" />
+            CSV &amp; multi-sheet Excel
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1">
-            <FileJson className="h-3.5 w-3.5 text-amber-600" />
-            JSON / JSONL &amp; Parquet
+            <FileJson className="h-3.5 w-3.5 text-slate-600" />
+            JSON &amp; Parquet
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1">
             <Database className="h-3.5 w-3.5 text-indigo-600" />
-            SQLite via sql.js (.db, .sqlite)
+            SQLite (.db, .sqlite)
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1">
-            <ShieldCheck className="h-3.5 w-3.5 text-sky-600" />
-            100% browser-only · DuckDB-WASM · Zero uploads
+            <ShieldCheck className="h-3.5 w-3.5 text-slate-600" />
+            Personal info hidden by default
           </span>
         </div>
       </div>

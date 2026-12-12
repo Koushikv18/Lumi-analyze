@@ -591,7 +591,7 @@ export function resolveOrganizations(
         suggested_canonical: target,
         confidence: 1.0,
         tier: "high",
-        reason: "Saved user decision",
+        reason: "Saved from your review",
         stage: "user_decision",
         row_count: count,
         reviewed: true,
@@ -616,7 +616,7 @@ export function resolveOrganizations(
           suggested_canonical: canon,
           confidence: 0.72,
           tier: "medium",
-          reason: `City mismatch vs aliases.yaml (${norg.extractedCity} != ${entryCity})`,
+          reason: `Same name, different city (${norg.extractedCity} vs ${entryCity})`,
           stage: "aliases_yaml",
           row_count: count,
           reviewed: false,
@@ -632,7 +632,7 @@ export function resolveOrganizations(
           suggested_canonical: canon,
           confidence: 0.99,
           tier: "high",
-          reason: "Exact match in aliases.yaml",
+          reason: "Known organization or alias",
           stage: "aliases_yaml",
           row_count: count,
           reviewed: true,
@@ -676,7 +676,9 @@ export function resolveOrganizations(
           suggested_canonical: clusterCanon,
           confidence: isRedirected ? 0.94 : 0.97,
           tier: "high",
-          reason: isRedirected ? "Fuzzy typo match" : "Normalized exact match",
+          reason: isRedirected
+            ? "Spelling or typo variation"
+            : "Same wording with punctuation or spacing differences",
           stage: isRedirected ? "fuzzy" : "normalize",
           row_count: count,
           reviewed: true,
@@ -736,8 +738,8 @@ export function resolveOrganizations(
           tier: matchingCanons.length > 0 ? "medium" : "low",
           reason:
             matchingCanons.length > 0
-              ? `Ambiguous acronym (${matchingCanons.join(", ")})`
-              : "Ambiguous short form - not auto-merged",
+              ? `Matches multiple colleges (${matchingCanons.join(", ")})`
+              : "Short abbreviation could match more than one college",
           stage: "acronym",
           row_count: count,
           reviewed: matchingCanons.length === 0,
@@ -757,7 +759,7 @@ export function resolveOrganizations(
           suggested_canonical: canon,
           confidence: 0.92,
           tier: "high",
-          reason: `Unambiguous acronym match -> ${canon}`,
+          reason: `Abbreviation of ${canon}`,
           stage: "acronym",
           row_count: count,
           reviewed: true,
@@ -798,7 +800,7 @@ export function resolveOrganizations(
         suggested_canonical: bestCanon,
         confidence: Number((bestScore / 100.0).toFixed(2)),
         tier: "high",
-        reason: `Fuzzy typo match (${Math.round(bestScore)}%)`,
+        reason: `Close spelling variation of ${bestCanon}`,
         stage: "fuzzy",
         row_count: count,
         reviewed: true,
@@ -814,7 +816,7 @@ export function resolveOrganizations(
         suggested_canonical: bestCanon,
         confidence: Number((bestScore / 100.0).toFixed(2)),
         tier: "medium",
-        reason: `Fuzzy candidate (${Math.round(bestScore)}%) - review`,
+        reason: `Similar to ${bestCanon} — confirm if same college`,
         stage: "fuzzy",
         row_count: count,
         reviewed: false,
@@ -830,7 +832,7 @@ export function resolveOrganizations(
         suggested_canonical: null,
         confidence: bestScore > 0 ? Number((bestScore / 100.0).toFixed(2)) : 0.4,
         tier: "low",
-        reason: "Distinct organization (no confident match)",
+        reason: "Listed as its own organization",
         stage: "unmatched",
         row_count: count,
         reviewed: true,
@@ -944,17 +946,18 @@ export function resolveOrganizations(
     return a.display_original.localeCompare(b.display_original);
   });
 
-  const unreviewedCount = resolvedList.filter((r) => !r.reviewed).length;
-  const autoMergedCount = resolvedList.filter(
-    (r) => r.tier === "high" && r.canonical !== r.display_original
-  ).length;
-
   const canonicalCounts = new Map<string, number>();
+  let distinctValidRaw = 0;
   for (const r of resolvedList) {
     if (!normMap.get(r.original)?.isInvalid) {
+      distinctValidRaw++;
       canonicalCounts.set(r.canonical, (canonicalCounts.get(r.canonical) ?? 0) + r.row_count);
     }
   }
+
+  const unreviewedCount = resolvedList.filter((r) => !r.reviewed).length;
+  // Auto-merged variants = raw distinct valid values minus final distinct organizations
+  const autoMergedCount = Math.max(0, distinctValidRaw - canonicalCounts.size);
 
   const learnedSorted: Record<string, string> = {};
   for (const key of Array.from(learnedUsnMap.keys()).sort()) {
@@ -965,6 +968,7 @@ export function resolveOrganizations(
     items: resolvedList,
     summary: {
       distinct_raw: resolvedList.length,
+      distinct_valid_raw: distinctValidRaw,
       distinct_canonical: canonicalCounts.size,
       auto_merged_variants: autoMergedCount,
       unreviewed_count: unreviewedCount,

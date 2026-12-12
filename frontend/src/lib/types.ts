@@ -274,10 +274,46 @@ export interface OrgResolverResponse {
   items: OrgResolvedItem[];
   summary: {
     distinct_raw: number;
+    distinct_valid_raw?: number;
     distinct_canonical: number;
     auto_merged_variants: number;
     unreviewed_count: number;
     learned_usn_codes: Record<string, string>;
   };
   canonical_counts: Array<{ canonical: string; count: number }>;
+}
+
+export interface StoryTotals {
+  registrations: number;
+  people: number | null;
+  teams: number | null;
+  teams_equal_people: boolean;
+  events: number | null;
+  colleges: number | null;
+  excluded_summary_sheets: string[];
+}
+
+export interface StoryChartDatum {
+  label: string;
+  value: number;
+  pct?: number;
+  secondary_value?: number;
+}
+
+export interface StoryFinding {
+  id: string;
+  title: string;
+  sentence: string;
+  chart_type: "horizontal_bar" | "vertical_bar" | "grouped_bar";
+  primary_label: string;
+  secondary_label?: string | null;
+  show_legend: boolean;
+  show_pct?: boolean;
+  data: StoryChartDatum[];
+}
+
+export interface StoryResponse {
+  totals: StoryTotals;
+  findings: StoryFinding[];
+  is_event_dataset: boolean;
 }

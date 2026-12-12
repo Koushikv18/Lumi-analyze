@@ -174,7 +174,7 @@ export function TableExplorer({ sessionId, tables, schema }: TableExplorerProps)
             }`}
           >
             {maskPii ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            {maskPii ? "PII Masked (Default)" : "PII Unmasked"}
+            {maskPii ? "Personal info hidden" : "Showing full values"}
           </button>
         </div>
 

@@ -1,11 +1,19 @@
 /**
- * Browser-only PDF report generator using jsPDF with strict PII scrubbing.
+ * Browser-only PDF report generator using jsPDF, aligned directly with the Story page
+ * while maintaining strict PII scrubbing across all output text.
  */
 
 import { jsPDF } from "jspdf";
 
-import type { ColumnSchema, EventInsightsResponse, OverviewResponse, SchemaResponse } from "../types";
-import { applyColumnMask, maskEmail, maskPhone, maskStudentId } from "./security";
+import type {
+  ColumnSchema,
+  EventInsightsResponse,
+  OverviewResponse,
+  SchemaResponse,
+  StoryResponse,
+} from "../types";
+import { buildStorySummary } from "./analyticsStory";
+import { maskEmail, maskPhone, maskStudentId } from "./security";
 
 const EMAIL_ANY_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const PHONE_ANY_RE =
@@ -42,16 +50,21 @@ export function generatePdfReportBytes(
   fileFormat: string,
   schema: SchemaResponse,
   overview: OverviewResponse,
-  eventInsights: EventInsightsResponse
+  eventInsights: EventInsightsResponse,
+  storyInput?: StoryResponse
 ): Uint8Array {
+  const story =
+    storyInput ??
+    buildStorySummary({}, [], schema, overview, eventInsights, overview.excluded_rollups.length === 0);
+
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const pageWidth = 210;
-  const margin = 12;
+  const margin = 14;
   const maxContentWidth = pageWidth - margin * 2;
-  let y = 16;
+  let y = 18;
 
   const ensureSpace = (neededMm: number) => {
-    if (y + neededMm > 280) {
+    if (y + neededMm > 278) {
       doc.addPage();
       y = 18;
     }
@@ -62,15 +75,15 @@ export function generatePdfReportBytes(
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9);
     doc.setTextColor(79, 70, 229);
-    doc.text("Lumi-Analyze Report (PII Masked)", margin, 9);
+    doc.text("Lumi-Analyze Story Report", margin, 10);
     doc.setDrawColor(226, 232, 240);
-    doc.line(margin, 11, pageWidth - margin, 11);
+    doc.line(margin, 12, pageWidth - margin, 12);
 
-    doc.setFont("helvetica", "italic");
+    doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      `Page ${pageNum}/${totalPages} - Generated 100% locally in browser`,
+      `Page ${pageNum} of ${totalPages} - Names, emails, phones, and student IDs are masked`,
       pageWidth / 2,
       290,
       { align: "center" }
@@ -92,7 +105,7 @@ export function generatePdfReportBytes(
 
   const kvLine = (label: string, value: unknown) => {
     const valStr = scrubPiiAndUnicode(value);
-    const wrapped = doc.splitTextToSize(valStr, maxContentWidth - 52);
+    const wrapped = doc.splitTextToSize(valStr, maxContentWidth - 48);
     ensureSpace(wrapped.length * 5 + 3);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9);
@@ -101,7 +114,7 @@ export function generatePdfReportBytes(
 
     doc.setFont("helvetica", "normal");
     doc.setTextColor(15, 23, 42);
-    doc.text(wrapped, margin + 52, y);
+    doc.text(wrapped, margin + 48, y);
     y += wrapped.length * 4.8 + 1.8;
   };
 
@@ -109,205 +122,121 @@ export function generatePdfReportBytes(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
-  doc.text(scrubPiiAndUnicode(`Analysis Report: ${filename}`), margin, y);
+  doc.text(scrubPiiAndUnicode(`Event Summary: ${filename}`), margin, y);
   y += 6;
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
   const generatedAt = new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC";
-  doc.text(
-    `Format: ${fileFormat} | Generated: ${generatedAt} | Names, Emails, Phones & Student IDs Masked`,
-    margin,
-    y
-  );
+  doc.text(scrubPiiAndUnicode(`${fileFormat} | Generated ${generatedAt}`), margin, y);
   y += 6;
 
-  // 1. Dataset Overview
-  const kpis = overview.kpis;
-  sectionTitle("1. Dataset Overview");
-  kvLine("Active Tables:", `${kpis.active_table_count} of ${kpis.total_table_count}`);
-  kvLine("Total Rows (Active):", kpis.total_rows.toLocaleString());
-  kvLine("Missing Cells:", `${kpis.missing_cells.toLocaleString()} (${kpis.missing_pct}%)`);
-  kvLine("Exact Duplicate Rows:", kpis.duplicate_rows.toLocaleString());
-  if (overview.excluded_rollups.length > 0) {
-    kvLine("Excluded Rollups:", overview.excluded_rollups.join(", "));
+  // 1. Story Totals (matches Story tab)
+  const totals = story.totals;
+  sectionTitle("1. At a Glance");
+  if (totals.people !== null) kvLine("People:", totals.people.toLocaleString());
+  if (totals.teams !== null && !totals.teams_equal_people) {
+    kvLine("Teams:", totals.teams.toLocaleString());
+  }
+  if (totals.events !== null) kvLine("Events:", totals.events.toLocaleString());
+  if (totals.colleges !== null) kvLine("Colleges:", totals.colleges.toLocaleString());
+  kvLine("Total Registrations:", totals.registrations.toLocaleString());
+  if (totals.excluded_summary_sheets.length > 0) {
+    kvLine("Not counted twice:", totals.excluded_summary_sheets.join(", "));
   }
 
-  // Table summaries (up to 30)
+  // 2. Key Findings (exact Story findings in order)
+  if (story.findings.length > 0) {
+    sectionTitle("2. Key Findings");
+    for (let idx = 0; idx < story.findings.length; idx++) {
+      const f = story.findings[idx];
+      const heading = `${idx + 1}. ${f.title}`;
+      const sentenceLines = doc.splitTextToSize(scrubPiiAndUnicode(f.sentence), maxContentWidth);
+      ensureSpace(10 + sentenceLines.length * 4.8);
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(10);
+      doc.setTextColor(79, 70, 229);
+      doc.text(scrubPiiAndUnicode(heading), margin, y);
+      y += 5;
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(sentenceLines, margin, y);
+      y += sentenceLines.length * 4.6 + 2;
+
+      // Top rows backing the chart (count + pct)
+      const topItems = f.data.slice(0, 6);
+      for (const item of topItems) {
+        const pctStr = item.pct !== undefined ? ` (${item.pct}%)` : "";
+        const teamStr =
+          item.secondary_value !== undefined && f.secondary_label
+            ? ` | ${f.secondary_label}: ${item.secondary_value.toLocaleString()}`
+            : "";
+        const line = scrubPiiAndUnicode(
+          `  - ${item.label}: ${item.value.toLocaleString()}${pctStr}${teamStr}`
+        );
+        const wrapped = doc.splitTextToSize(line, maxContentWidth - 4);
+        ensureSpace(wrapped.length * 4.4);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.setTextColor(51, 65, 85);
+        doc.text(wrapped, margin + 2, y);
+        y += wrapped.length * 4.2 + 0.8;
+      }
+      y += 2;
+    }
+  }
+
+  // 3. Data & Sheets Overview
+  sectionTitle("3. Sheets & Data Quality");
+  const kpis = overview.kpis;
+  kvLine(
+    "Missing Values:",
+    `${kpis.missing_cells.toLocaleString()} cells (${kpis.missing_pct}%)`
+  );
+  kvLine("Duplicate Rows:", kpis.duplicate_rows.toLocaleString());
+
   ensureSpace(12);
   y += 2;
-  const colX = [margin, margin + 74, margin + 96, margin + 114, margin + 138, margin + 162];
+  const colX = [margin, margin + 72, margin + 94, margin + 114, margin + 138, margin + 160];
   doc.setFillColor(241, 245, 249);
   doc.rect(margin, y - 4, maxContentWidth, 6, "F");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8);
   doc.setTextColor(15, 23, 42);
-  doc.text("Table", colX[0] + 1, y);
+  doc.text("Sheet / Table", colX[0] + 1, y);
   doc.text("Rows", colX[1], y);
   doc.text("Cols", colX[2], y);
-  doc.text("Missing %", colX[3], y);
+  doc.text("Missing", colX[3], y);
   doc.text("Dups", colX[4], y);
   doc.text("Status", colX[5], y);
   y += 5.5;
 
+  const maskedCols: ColumnSchema[] = Object.values(schema.tables).flat();
+  const hasMasked = maskedCols.some((c) => c.mask_by_default || c.type === "personal_data");
+
   doc.setFont("helvetica", "normal");
-  for (const t of overview.table_summaries.slice(0, 30)) {
+  for (const t of overview.table_summaries.slice(0, 25)) {
     ensureSpace(6);
-    doc.text(scrubPiiAndUnicode(t.table).slice(0, 40), colX[0] + 1, y);
+    doc.text(scrubPiiAndUnicode(t.table).slice(0, 38), colX[0] + 1, y);
     doc.text(t.row_count.toLocaleString(), colX[1], y);
     doc.text(String(t.column_count), colX[2], y);
     doc.text(`${t.missing_pct}%`, colX[3], y);
     doc.text(String(t.duplicate_rows), colX[4], y);
-    doc.text(t.excluded_rollup ? "Rollup" : "Active", colX[5], y);
+    doc.text(t.excluded_rollup ? "Summary sheet" : "Included", colX[5], y);
     y += 5;
   }
 
-  // 2. Schema & Relationships
-  sectionTitle("2. Detected Schema & Relationships");
-  const typeCounts: Record<string, number> = {};
-  const maskedColMap = new Map<string, ColumnSchema>();
-  for (const cols of Object.values(schema.tables)) {
-    for (const c of cols) {
-      typeCounts[c.type] = (typeCounts[c.type] ?? 0) + 1;
-      if (c.mask_by_default || c.type === "personal_data") {
-        maskedColMap.set(c.column.toLowerCase(), c);
-      }
-    }
-  }
-  kvLine(
-    "Column Types:",
-    Object.entries(typeCounts)
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([k, v]) => `${k}: ${v}`)
-      .join(", ")
-  );
-  kvLine("Relationships Found:", String(schema.relationships.length));
-  for (const rel of schema.relationships.slice(0, 8)) {
-    const line = scrubPiiAndUnicode(`- [${rel.type}] ${rel.description}`);
-    const lines = doc.splitTextToSize(line, maxContentWidth);
-    ensureSpace(lines.length * 4.5 + 1);
-    doc.setFont("helvetica", "normal");
+  if (hasMasked) {
+    y += 3;
+    ensureSpace(6);
+    doc.setFont("helvetica", "italic");
     doc.setFontSize(8);
-    doc.text(lines, margin, y);
-    y += lines.length * 4.3 + 1;
-  }
-
-  // 3. Numeric Distributions
-  if (overview.numeric_distributions.length > 0) {
-    sectionTitle("3. Numeric Distributions");
-    for (const d of overview.numeric_distributions.slice(0, 6)) {
-      kvLine(
-        `${d.table}.${d.column}:`,
-        `n=${d.count.toLocaleString()}, min=${d.min}, median=${d.median}, mean=${d.mean}, max=${d.max}`
-      );
-    }
-  }
-
-  // 4. Top Categories
-  if (overview.top_categories.length > 0) {
-    sectionTitle("4. Top Categories");
-    for (const cat of overview.top_categories.slice(0, 5)) {
-      const colMeta = maskedColMap.get(cat.column.toLowerCase());
-      const topStr = cat.values
-        .slice(0, 5)
-        .map((v) => `${applyColumnMask(v.label, colMeta, cat.column)} (${v.count})`)
-        .join(", ");
-      const unrev = cat.unreviewed_count ?? 0;
-      const suffix = unrev > 0 ? ` (${unrev} unreviewed)` : "";
-      kvLine(`${cat.column}${suffix}:`, topStr);
-    }
-  }
-
-  // 5. Event Insights
-  if (eventInsights.is_event_dataset) {
-    sectionTitle("5. Event Insights (Adaptive)");
-    const rpe = eventInsights.registrations_per_event;
-    if (rpe) {
-      const distStr = rpe.total_distinct_ids
-        ? ` (${rpe.total_distinct_ids.toLocaleString()} distinct IDs)`
-        : "";
-      kvLine(
-        "Registrations:",
-        `${rpe.total_registrations.toLocaleString()} across ${rpe.total_events} events${distStr}`
-      );
-      kvLine(
-        "Top Events:",
-        rpe.events
-          .slice(0, 8)
-          .map((e) => `${e.event} (${e.registrations})`)
-          .join(", ")
-      );
-    }
-
-    const rot = eventInsights.registrations_over_time;
-    const peak = eventInsights.peak_periods;
-    if (rot && peak) {
-      kvLine(
-        "Timeline:",
-        `${rot.min_date} to ${rot.max_date} (${rot.granularity}); busiest weekday: ${peak.busiest_weekday}`
-      );
-    }
-
-    const rep = eventInsights.repeat_attendees;
-    if (rep) {
-      kvLine(
-        "Repeat Attendees:",
-        `${rep.repeat_attendees.toLocaleString()} of ${rep.unique_attendees.toLocaleString()} unique (${rep.repeat_rate_pct}%) matched by ${rep.matched_by}`
-      );
-      if (rep.top_repeat_attendees.length > 0) {
-        kvLine(
-          "Top Repeat (Masked):",
-          rep.top_repeat_attendees
-            .slice(0, 5)
-            .map((r) => `${r.masked_id} (${r.event_count} events)`)
-            .join(", ")
-        );
-      }
-    }
-
-    const cs = eventInsights.college_split;
-    if (cs) {
-      let topC = cs.top_colleges
-        .slice(0, 6)
-        .map((c) => `${c.college} (${c.count})`)
-        .join(", ");
-      if ((cs.unreviewed_count ?? 0) > 0) {
-        topC += ` [${cs.unreviewed_count} unreviewed variants]`;
-      }
-      kvLine("Top Colleges:", topC);
-    }
-
-    const ds = eventInsights.department_split;
-    if (ds) {
-      kvLine(
-        "Departments:",
-        ds.departments
-          .slice(0, 6)
-          .map((d) => `${d.department} (${d.count})`)
-          .join(", ")
-      );
-    }
-
-    const att = eventInsights.attendance_conversion;
-    if (att) {
-      kvLine(
-        "Attendance Rate:",
-        `${att.attendance_rate_pct}% (${att.attended.toLocaleString()} attended / ${(
-          att.attended + att.absent
-        ).toLocaleString()} marked)`
-      );
-    }
-
-    const pay = eventInsights.payment_conversion;
-    if (pay) {
-      const rev =
-        pay.total_revenue !== null ? `, revenue=${pay.total_revenue.toLocaleString()}` : "";
-      kvLine(
-        "Payment Conversion:",
-        `${pay.conversion_rate_pct}% (${pay.paid.toLocaleString()} paid / ${pay.total_records.toLocaleString()}${rev})`
-      );
-    }
+    doc.setTextColor(100, 116, 139);
+    doc.text("Personal columns (names, emails, phones, student IDs) remain masked in this report.", margin, y);
   }
 
   const totalPages = doc.getNumberOfPages();
@@ -315,6 +244,5 @@ export function generatePdfReportBytes(
     drawHeaderFooter(p, totalPages);
   }
 
-  const ab = doc.output("arraybuffer");
-  return new Uint8Array(ab);
+  return new Uint8Array(doc.output("arraybuffer"));
 }

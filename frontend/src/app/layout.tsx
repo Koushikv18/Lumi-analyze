@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Lumi-Analyze — Local Tabular & Event Intelligence",
+  title: "Lumi-Analyze — Event & Data Analyzer",
   description:
-    "Privacy-first local analytics for event registrations and arbitrary CSV, XLSX, and SQLite databases.",
+    "Understand event registrations, colleges, and tabular files in seconds directly in your browser.",
 };
 
 export default function RootLayout({

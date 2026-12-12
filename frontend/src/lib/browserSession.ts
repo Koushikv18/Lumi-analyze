@@ -30,6 +30,7 @@ import type {
   OrgResolverResponse,
   OverviewResponse,
   SchemaResponse,
+  StoryResponse,
   UploadSession,
 } from "./types";
 
@@ -39,6 +40,7 @@ export interface FullAnalysisBundle {
   overview: OverviewResponse;
   eventInsights: EventInsightsResponse;
   orgResolver: OrgResolverResponse;
+  story: StoryResponse;
 }
 
 export interface ProgressUpdate {

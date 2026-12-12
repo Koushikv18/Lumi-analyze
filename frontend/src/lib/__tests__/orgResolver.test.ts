@@ -115,6 +115,11 @@ describe("5-Stage Organization/College Name Resolver", () => {
     expect(byRaw[""].tier).toBe("low");
     expect(byRaw["NA"].tier).toBe("low");
     expect(byRaw["123456"].tier).toBe("low");
+
+    // Auto-merged count must equal distinct valid raw values minus final distinct organizations
+    const validRawCount = res.summary.distinct_valid_raw ?? 0;
+    expect(validRawCount).toBe(30); // 33 total minus 3 invalid ("", "NA", "123456")
+    expect(res.summary.auto_merged_variants).toBe(validRawCount - res.summary.distinct_canonical);
   });
 
   it("uses USN evidence to flag conflicts and never overrides alone", () => {
