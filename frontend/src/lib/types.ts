@@ -63,3 +63,58 @@ export interface SchemaResponse {
   relationships: InferredRelationship[];
   rollup_tables: RollupTableInfo[];
 }
+
+export interface OverviewResponse {
+  scope: string;
+  excluded_rollups: string[];
+  kpis: {
+    active_table_count: number;
+    total_table_count: number;
+    total_rows: number;
+    total_columns: number;
+    missing_cells: number;
+    missing_pct: number;
+    duplicate_rows: number;
+  };
+  table_summaries: Array<{
+    table: string;
+    row_count: number;
+    column_count: number;
+    missing_cells: number;
+    missing_pct: number;
+    duplicate_rows: number;
+    excluded_rollup: boolean;
+  }>;
+  missing_columns: Array<{
+    table: string;
+    column: string;
+    missing_count: number;
+    missing_pct: number;
+    type: ColumnClass;
+  }>;
+  numeric_distributions: Array<{
+    table: string;
+    column: string;
+    count: number;
+    min: number;
+    max: number;
+    mean: number;
+    median: number;
+    histogram: Array<{ range: string; count: number }>;
+  }>;
+  time_trends: Array<{
+    table: string;
+    column: string;
+    granularity: string;
+    min_date: string;
+    max_date: string;
+    total_records: number;
+    series: Array<{ period: string; count: number }>;
+  }>;
+  top_categories: Array<{
+    table: string;
+    column: string;
+    unique_count: number;
+    values: Array<{ label: string; count: number }>;
+  }>;
+}

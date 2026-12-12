@@ -1,4 +1,4 @@
-import type { ColumnClass, SchemaResponse, UploadSession } from "./types";
+import type { ColumnClass, OverviewResponse, SchemaResponse, UploadSession } from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -75,6 +75,13 @@ export async function updateSchema(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function getOverview(sessionId: string, table?: string): Promise<OverviewResponse> {
+  const qs = table ? `?table=${encodeURIComponent(table)}` : "";
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/overview${qs}`);
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }

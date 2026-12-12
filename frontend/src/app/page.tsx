@@ -1,19 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { BarChart3, Layers, LogOut, Table2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { BarChart3, Layers, LayoutDashboard, LogOut } from "lucide-react";
+import { OverviewDashboard } from "@/components/OverviewDashboard";
 import { SchemaInspector } from "@/components/SchemaInspector";
 import { UploadPanel } from "@/components/UploadPanel";
-import { endSession, endSessionBeacon, getSchema, updateSchema, uploadFile } from "@/lib/api";
-import type { ColumnClass, SchemaResponse, UploadSession } from "@/lib/types";
+import {
+  endSession,
+  endSessionBeacon,
+  getOverview,
+  getSchema,
+  updateSchema,
+  uploadFile,
+} from "@/lib/api";
+import type { ColumnClass, OverviewResponse, SchemaResponse, UploadSession } from "@/lib/types";
 
-type ActiveTab = "schema" | "tables";
+type ActiveTab = "overview" | "schema";
 
 export default function HomePage() {
   const [session, setSession] = useState<UploadSession | null>(null);
   const [schema, setSchema] = useState<SchemaResponse | null>(null);
+  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [overviewTable, setOverviewTable] = useState<string>("");
   const [ignoredRelIds, setIgnoredRelIds] = useState<string[]>([]);
-  const [activeTab, setActiveTab] = useState<ActiveTab>("schema");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
   const [isUploading, setIsUploading] = useState(false);
   const [isSavingSchema, setIsSavingSchema] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +37,11 @@ export default function HomePage() {
     return () => window.removeEventListener("beforeunload", onUnload);
   }, [session]);
 
+  const refreshOverview = useCallback(async (sid: string, tableFilter: string) => {
+    const ov = await getOverview(sid, tableFilter || undefined);
+    setOverview(ov);
+  }, []);
+
   const handleUpload = async (file: File) => {
     setError(null);
     setIsUploading(true);
@@ -35,10 +50,16 @@ export default function HomePage() {
         await endSession(session.session_id).catch(() => {});
       }
       const nextSession = await uploadFile(file);
-      const nextSchema = await getSchema(nextSession.session_id);
+      const [nextSchema, nextOverview] = await Promise.all([
+        getSchema(nextSession.session_id),
+        getOverview(nextSession.session_id),
+      ]);
       setSession(nextSession);
       setSchema(nextSchema);
-      setActiveTab("schema");
+      setOverview(nextOverview);
+      setOverviewTable("");
+      setIgnoredRelIds([]);
+      setActiveTab("overview");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
@@ -52,22 +73,30 @@ export default function HomePage() {
     }
     setSession(null);
     setSchema(null);
+    setOverview(null);
+    setOverviewTable("");
+    setIgnoredRelIds([]);
     setError(null);
   };
 
-  const applySchemaUpdate = async (
-    payload: Parameters<typeof updateSchema>[1]
-  ) => {
+  const applySchemaUpdate = async (payload: Parameters<typeof updateSchema>[1]) => {
     if (!session) return;
     setIsSavingSchema(true);
     try {
       const updated = await updateSchema(session.session_id, payload);
       setSchema(updated);
+      await refreshOverview(session.session_id, overviewTable);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update schema.");
     } finally {
       setIsSavingSchema(false);
     }
+  };
+
+  const handleOverviewTableChange = async (tbl: string) => {
+    setOverviewTable(tbl);
+    if (!session) return;
+    await refreshOverview(session.session_id, tbl);
   };
 
   return (
@@ -125,6 +154,18 @@ export default function HomePage() {
             <nav className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
               <button
                 type="button"
+                onClick={() => setActiveTab("overview")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                  activeTab === "overview"
+                    ? "bg-indigo-600 text-white"
+                    : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                <LayoutDashboard className="h-4 w-4" />
+                Overview
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab("schema")}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
                   activeTab === "schema"
@@ -135,19 +176,16 @@ export default function HomePage() {
                 <Layers className="h-4 w-4" />
                 Schema &amp; Relationships
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("tables")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
-                  activeTab === "tables"
-                    ? "bg-indigo-600 text-white"
-                    : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
-                }`}
-              >
-                <Table2 className="h-4 w-4" />
-                Ingested Tables ({session.table_count})
-              </button>
             </nav>
+
+            {activeTab === "overview" && overview && (
+              <OverviewDashboard
+                overview={overview}
+                tables={session.tables}
+                selectedTable={overviewTable}
+                onSelectTable={(t) => void handleOverviewTableChange(t)}
+              />
+            )}
 
             {activeTab === "schema" && schema && (
               <SchemaInspector
@@ -169,50 +207,13 @@ export default function HomePage() {
                 onIgnoreRelationship={async (relId) => {
                   const nextIgnored = Array.from(new Set([...ignoredRelIds, relId]));
                   setIgnoredRelIds(nextIgnored);
-                  await applySchemaUpdate({
-                    ignored_relationships: nextIgnored,
-                  });
+                  await applySchemaUpdate({ ignored_relationships: nextIgnored });
                 }}
                 onReset={async () => {
                   setIgnoredRelIds([]);
                   await applySchemaUpdate({ reset_overrides: true });
                 }}
               />
-            )}
-
-            {activeTab === "tables" && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <h2 className="text-lg font-semibold text-slate-900">Ingested Tables</h2>
-                <p className="text-sm text-slate-500">
-                  Loaded {session.table_count} table(s) totaling{" "}
-                  {session.total_rows.toLocaleString()} non-empty rows into local DuckDB.
-                </p>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {session.tables.map((t) => (
-                    <div
-                      key={t.name}
-                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Table2 className="h-4 w-4 text-indigo-600 shrink-0" />
-                          <h3 className="font-medium text-slate-900 truncate" title={t.name}>
-                            {t.name}
-                          </h3>
-                        </div>
-                        <span className="rounded-md bg-white px-2 py-0.5 text-xs font-medium text-slate-600 border border-slate-200">
-                          {t.row_count.toLocaleString()} rows
-                        </span>
-                      </div>
-                      <p className="mt-2 text-xs text-slate-500">
-                        {t.column_count} columns
-                        {t.header_row_index ? ` · header row ${t.header_row_index}` : " · inferred headers"}
-                        {t.blank_rows_removed > 0 ? ` · ${t.blank_rows_removed} blank rows cleaned` : ""}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
             )}
           </div>
         )}

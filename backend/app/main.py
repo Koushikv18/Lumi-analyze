@@ -10,6 +10,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from .analytics_overview import build_overview
 from .config import MAX_UPLOAD_BYTES, UPLOAD_ROOT
 from .ingestion import ingest_file
 from .schema_detector import infer_schema_and_relationships
@@ -255,3 +256,18 @@ def update_schema(session_id: str, payload: SchemaUpdatePayload) -> dict:
 
     state.cached_schema = None
     return get_resolved_schema(state)
+
+
+@app.get("/api/sessions/{session_id}/overview")
+def get_overview(session_id: str, table: Optional[str] = None) -> dict:
+    state = _get_session_or_404(session_id)
+    if table is not None and table not in state.dataframes:
+        raise HTTPException(status_code=404, detail=f"Table '{table}' not found.")
+    schema = get_resolved_schema(state)
+    return build_overview(
+        duck_conn=state.duck_conn,
+        dataframes=state.dataframes,
+        tables_meta=state.tables,
+        schema=schema,
+        selected_table=table,
+    )
