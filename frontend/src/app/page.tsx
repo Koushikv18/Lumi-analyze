@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { BarChart3, CalendarRange, Layers, LayoutDashboard, LogOut } from "lucide-react";
+import { BarChart3, CalendarRange, Layers, LayoutDashboard, LogOut, Table2 } from "lucide-react";
 import { EventInsightsDashboard } from "@/components/EventInsightsDashboard";
 import { OverviewDashboard } from "@/components/OverviewDashboard";
 import { SchemaInspector } from "@/components/SchemaInspector";
+import { TableExplorer } from "@/components/TableExplorer";
 import { UploadPanel } from "@/components/UploadPanel";
 import {
   endSession,
@@ -23,7 +24,7 @@ import type {
   UploadSession,
 } from "@/lib/types";
 
-type ActiveTab = "overview" | "events" | "schema";
+type ActiveTab = "overview" | "events" | "explorer" | "schema";
 
 export default function HomePage() {
   const [session, setSession] = useState<UploadSession | null>(null);
@@ -202,6 +203,19 @@ export default function HomePage() {
 
               <button
                 type="button"
+                onClick={() => setActiveTab("explorer")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                  activeTab === "explorer"
+                    ? "bg-indigo-600 text-white"
+                    : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                <Table2 className="h-4 w-4" />
+                Table Explorer
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab("schema")}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
                   activeTab === "schema"
@@ -225,6 +239,14 @@ export default function HomePage() {
 
             {activeTab === "events" && eventInsights?.is_event_dataset && (
               <EventInsightsDashboard insights={eventInsights} />
+            )}
+
+            {activeTab === "explorer" && schema && (
+              <TableExplorer
+                sessionId={session.session_id}
+                tables={session.tables}
+                schema={schema}
+              />
             )}
 
             {activeTab === "schema" && schema && (

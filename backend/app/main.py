@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from .analytics_events import build_event_insights
 from .analytics_overview import build_overview
 from .config import MAX_UPLOAD_BYTES, UPLOAD_ROOT
+from .explorer import AggFunc, FilterOp, query_table_explorer
 from .ingestion import ingest_file
 from .schema_detector import infer_schema_and_relationships
 from .security import (
@@ -282,4 +283,49 @@ def get_event_insights(session_id: str) -> dict:
         dataframes=state.dataframes,
         tables_meta=state.tables,
         schema=schema,
+    )
+
+
+class ExplorerFilterPayload(BaseModel):
+    column: str
+    op: FilterOp = "contains"
+    value: str = ""
+
+
+class ExplorerRequestPayload(BaseModel):
+    table: str
+    search: Optional[str] = None
+    filters: List[ExplorerFilterPayload] = Field(default_factory=list)
+    sort_by: Optional[str] = None
+    sort_dir: Literal["asc", "desc"] = "asc"
+    group_by: Optional[str] = None
+    agg_column: Optional[str] = None
+    agg_func: AggFunc = "count"
+    page: int = 1
+    page_size: int = 25
+    mask_pii: bool = True
+
+
+@app.post("/api/sessions/{session_id}/explore")
+def explore_table(session_id: str, payload: ExplorerRequestPayload) -> dict:
+    state = _get_session_or_404(session_id)
+    meta = next((m for m in state.tables if m.name == payload.table), None)
+    if meta is None:
+        raise HTTPException(status_code=404, detail=f"Table '{payload.table}' not found.")
+    schema = get_resolved_schema(state)
+    return query_table_explorer(
+        duck_conn=state.duck_conn,
+        meta=meta,
+        df_columns=list(state.dataframes[meta.name].columns),
+        schema_cols=schema["tables"].get(meta.name, []),
+        search=payload.search,
+        filters=[f.model_dump() for f in payload.filters],
+        sort_by=payload.sort_by,
+        sort_dir=payload.sort_dir,
+        group_by=payload.group_by,
+        agg_column=payload.agg_column,
+        agg_func=payload.agg_func,
+        page=payload.page,
+        page_size=payload.page_size,
+        mask_pii=payload.mask_pii,
     )

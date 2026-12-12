@@ -179,3 +179,24 @@ export interface EventInsightsResponse {
     total_revenue: number | null;
   } | null;
 }
+
+export type FilterOp = "contains" | "eq" | "neq" | "gt" | "lt" | "gte" | "lte" | "is_null" | "not_null";
+export type AggFunc = "count" | "sum" | "avg" | "min" | "max";
+
+export interface ExplorerFilter {
+  column: string;
+  op: FilterOp;
+  value: string;
+}
+
+export interface ExplorerResponse {
+  mode: "rows" | "grouped";
+  table: string;
+  columns: string[];
+  rows: Array<Record<string, string | number | boolean | null>>;
+  total_rows: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  mask_pii: boolean;
+}

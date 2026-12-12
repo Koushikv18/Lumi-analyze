@@ -1,6 +1,9 @@
 import type {
+  AggFunc,
   ColumnClass,
   EventInsightsResponse,
+  ExplorerFilter,
+  ExplorerResponse,
   OverviewResponse,
   SchemaResponse,
   UploadSession,
@@ -94,6 +97,31 @@ export async function getOverview(sessionId: string, table?: string): Promise<Ov
 
 export async function getEventInsights(sessionId: string): Promise<EventInsightsResponse> {
   const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/event-insights`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function exploreTable(
+  sessionId: string,
+  payload: {
+    table: string;
+    search?: string;
+    filters?: ExplorerFilter[];
+    sort_by?: string;
+    sort_dir?: "asc" | "desc";
+    group_by?: string;
+    agg_column?: string;
+    agg_func?: AggFunc;
+    page?: number;
+    page_size?: number;
+    mask_pii?: boolean;
+  }
+): Promise<ExplorerResponse> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/explore`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
