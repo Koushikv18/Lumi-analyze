@@ -143,6 +143,7 @@ export interface OverviewResponse {
     table: string;
     column: string;
     unique_count: number;
+    unreviewed_count?: number;
     values: Array<{ label: string; count: number }>;
   }>;
 }
@@ -185,6 +186,8 @@ export interface EventInsightsResponse {
   college_split: {
     unique_colleges: number;
     total_tagged_rows: number;
+    unreviewed_count?: number;
+    auto_merged_variants?: number;
     top_colleges: Array<{ college: string; count: number; pct: number }>;
   } | null;
   department_split: {
@@ -242,4 +245,39 @@ export interface CollegeAliasResponse {
   confirmed_aliases: Record<string, string>;
   suggested_merges: SuggestedAliasMerge[];
   all_values: Array<{ value: string; count: number }>;
+}
+
+export interface OrgResolvedItem {
+  original: string;
+  display_original: string;
+  normalized: string;
+  city: string | null;
+  canonical: string;
+  suggested_canonical: string | null;
+  candidates?: string[];
+  confidence: number;
+  tier: "high" | "medium" | "low";
+  reason: string;
+  stage: string;
+  row_count: number;
+  reviewed: boolean;
+  usn_evidence: {
+    dominant_code: string;
+    code_count: number;
+    total_with_usn: number;
+    learned_canonical: string | null;
+  } | null;
+}
+
+export interface OrgResolverResponse {
+  has_org_column: boolean;
+  items: OrgResolvedItem[];
+  summary: {
+    distinct_raw: number;
+    distinct_canonical: number;
+    auto_merged_variants: number;
+    unreviewed_count: number;
+    learned_usn_codes: Record<string, string>;
+  };
+  canonical_counts: Array<{ canonical: string; count: number }>;
 }

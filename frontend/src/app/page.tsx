@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { BarChart3, CalendarRange, Download, Layers, LayoutDashboard, LogOut, Table2 } from "lucide-react";
+import { BarChart3, CalendarRange, Download, GitMerge, Layers, LayoutDashboard, LogOut, Table2 } from "lucide-react";
 import { CsvPreviewStep } from "@/components/CsvPreviewStep";
 import { EventInsightsDashboard } from "@/components/EventInsightsDashboard";
+import { OrgResolverPanel } from "@/components/OrgResolverPanel";
 import { OverviewDashboard } from "@/components/OverviewDashboard";
 import { SchemaInspector } from "@/components/SchemaInspector";
 import { TableExplorer } from "@/components/TableExplorer";
@@ -11,35 +12,35 @@ import { UploadPanel } from "@/components/UploadPanel";
 import {
   endSession,
   endSessionBeacon,
-  getCollegeAliases,
   getEventInsights,
+  getOrgResolver,
   getOverview,
   getPdfReportUrl,
   getSchema,
+  postOrgDecision,
   reparseCsv,
-  updateCollegeAliases,
   updateSchema,
   uploadFile,
 } from "@/lib/api";
 import type {
-  CollegeAliasResponse,
   ColumnClass,
   CsvParseOptions,
   EventInsightsResponse,
+  OrgResolverResponse,
   OverviewResponse,
   SchemaResponse,
   UploadSession,
 } from "@/lib/types";
 
-type ActiveTab = "overview" | "events" | "explorer" | "schema";
+type ActiveTab = "overview" | "events" | "orgs" | "explorer" | "schema";
 
 export default function HomePage() {
   const [session, setSession] = useState<UploadSession | null>(null);
   const [schema, setSchema] = useState<SchemaResponse | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [eventInsights, setEventInsights] = useState<EventInsightsResponse | null>(null);
-  const [collegeAliases, setCollegeAliases] = useState<CollegeAliasResponse | null>(null);
-  const [isSavingAliases, setIsSavingAliases] = useState(false);
+  const [orgResolver, setOrgResolver] = useState<OrgResolverResponse | null>(null);
+  const [isSavingOrgs, setIsSavingOrgs] = useState(false);
   const [overviewTable, setOverviewTable] = useState<string>("");
   const [ignoredRelIds, setIgnoredRelIds] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
@@ -59,30 +60,33 @@ export default function HomePage() {
   }, [session]);
 
   const refreshAnalytics = useCallback(async (sid: string, tableFilter: string) => {
-    const [ov, ev, aliases] = await Promise.all([
+    const [ov, ev, orgs] = await Promise.all([
       getOverview(sid, tableFilter || undefined),
       getEventInsights(sid),
-      getCollegeAliases(sid),
+      getOrgResolver(sid),
     ]);
     setOverview(ov);
     setEventInsights(ev);
-    setCollegeAliases(aliases);
+    setOrgResolver(orgs);
     if (!ev.is_event_dataset) {
       setActiveTab((prev) => (prev === "events" ? "overview" : prev));
+    }
+    if (!orgs.has_org_column) {
+      setActiveTab((prev) => (prev === "orgs" ? "overview" : prev));
     }
   }, []);
 
   const loadSessionAnalytics = useCallback(async (sid: string) => {
-    const [nextSchema, nextOverview, nextEvents, nextAliases] = await Promise.all([
+    const [nextSchema, nextOverview, nextEvents, nextOrgs] = await Promise.all([
       getSchema(sid),
       getOverview(sid),
       getEventInsights(sid),
-      getCollegeAliases(sid),
+      getOrgResolver(sid),
     ]);
     setSchema(nextSchema);
     setOverview(nextOverview);
     setEventInsights(nextEvents);
-    setCollegeAliases(nextAliases);
+    setOrgResolver(nextOrgs);
     setOverviewTable("");
     setIgnoredRelIds([]);
     setActiveTab("overview");
@@ -102,7 +106,7 @@ export default function HomePage() {
         setSchema(null);
         setOverview(null);
         setEventInsights(null);
-        setCollegeAliases(null);
+        setOrgResolver(null);
       } else {
         setPendingCsvConfirm(false);
         await loadSessionAnalytics(nextSession.session_id);
@@ -150,7 +154,7 @@ export default function HomePage() {
     setSchema(null);
     setOverview(null);
     setEventInsights(null);
-    setCollegeAliases(null);
+    setOrgResolver(null);
     setOverviewTable("");
     setIgnoredRelIds([]);
     setError(null);
@@ -177,12 +181,12 @@ export default function HomePage() {
     setOverview(ov);
   };
 
-  const applyAliasUpdate = async (payload: Parameters<typeof updateCollegeAliases>[1]) => {
+  const handleOrgDecision = async (payload: Parameters<typeof postOrgDecision>[1]) => {
     if (!session) return;
-    setIsSavingAliases(true);
+    setIsSavingOrgs(true);
     try {
-      const updatedAliases = await updateCollegeAliases(session.session_id, payload);
-      setCollegeAliases(updatedAliases);
+      const updated = await postOrgDecision(session.session_id, payload);
+      setOrgResolver(updated);
       const [ov, ev] = await Promise.all([
         getOverview(session.session_id, overviewTable || undefined),
         getEventInsights(session.session_id),
@@ -190,9 +194,9 @@ export default function HomePage() {
       setOverview(ov);
       setEventInsights(ev);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update college aliases.");
+      setError(err instanceof Error ? err.message : "Failed to save organization decision.");
     } finally {
-      setIsSavingAliases(false);
+      setIsSavingOrgs(false);
     }
   };
 
@@ -297,6 +301,32 @@ export default function HomePage() {
                 </button>
               )}
 
+              {orgResolver?.has_org_column && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("orgs")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                    activeTab === "orgs"
+                      ? "bg-indigo-600 text-white"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  <GitMerge className="h-4 w-4" />
+                  Org Resolver
+                  {orgResolver.summary.unreviewed_count > 0 && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                        activeTab === "orgs"
+                          ? "bg-white/20 text-white"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {orgResolver.summary.unreviewed_count}
+                    </span>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setActiveTab("explorer")}
@@ -334,20 +364,15 @@ export default function HomePage() {
             )}
 
             {activeTab === "events" && eventInsights?.is_event_dataset && (
-              <EventInsightsDashboard
-                insights={eventInsights}
-                collegeAliases={collegeAliases}
-                isSavingAliases={isSavingAliases}
-                onConfirmAliases={async (confirm_aliases) =>
-                  applyAliasUpdate({ confirm_aliases })
-                }
-                onDismissAliasSuggestion={async (id) =>
-                  applyAliasUpdate({ dismiss_suggestion_ids: [id] })
-                }
-                onRemoveAliasVariant={async (variant) =>
-                  applyAliasUpdate({ remove_variants: [variant] })
-                }
-                onResetAliases={async () => applyAliasUpdate({ reset: true })}
+              <EventInsightsDashboard insights={eventInsights} />
+            )}
+
+            {activeTab === "orgs" && orgResolver?.has_org_column && (
+              <OrgResolverPanel
+                resolver={orgResolver}
+                isSaving={isSavingOrgs}
+                onDecision={handleOrgDecision}
+                onYamlSaved={async () => refreshAnalytics(session.session_id, overviewTable)}
               />
             )}
 

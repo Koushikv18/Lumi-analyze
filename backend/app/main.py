@@ -17,6 +17,12 @@ from .analytics_overview import build_overview
 from .config import MAX_UPLOAD_BYTES, UPLOAD_ROOT
 from .explorer import AggFunc, FilterOp, query_table_explorer
 from .ingestion import CsvOptions, ingest_file
+from .org_resolver import (
+    DEFAULT_ALIASES_PATH,
+    apply_review_decision,
+    extract_college_and_usn_data,
+    resolve_organizations,
+)
 from .pdf_report import generate_pdf_report
 from .schema_detector import infer_schema_and_relationships
 from .security import (
@@ -419,6 +425,84 @@ def update_college_aliases(session_id: str, payload: CollegeAliasUpdatePayload) 
             if sid_item not in dismissed:
                 dismissed.append(sid_item)
     return _build_college_alias_response(state)
+
+
+class OrgDecisionPayload(BaseModel):
+    action: Literal["accept", "reject", "rename", "split", "undo", "reset"]
+    original: Optional[str] = None
+    canonical: Optional[str] = None
+
+
+class AliasesYamlPayload(BaseModel):
+    yaml_text: str
+
+
+def _build_org_resolver_response(state: SessionState) -> dict:
+    schema = get_resolved_schema(state)
+    excluded = {
+        r["table"]
+        for r in schema.get("rollup_tables", [])
+        if r.get("exclude_from_totals", True)
+    }
+    active_tables = [m.name for m in state.tables if m.name not in excluded] or [m.name for m in state.tables]
+    counts, usns = extract_college_and_usn_data(state.dataframes, schema, active_tables)
+    if not counts:
+        return {
+            "has_org_column": False,
+            "items": [],
+            "summary": {
+                "distinct_raw": 0,
+                "distinct_canonical": 0,
+                "auto_merged_variants": 0,
+                "unreviewed_count": 0,
+                "learned_usn_codes": {},
+            },
+            "canonical_counts": [],
+        }
+    resolved = resolve_organizations(counts, usns)
+    resolved["has_org_column"] = True
+    return resolved
+
+
+@app.get("/api/sessions/{session_id}/org-resolver")
+def get_org_resolver(session_id: str) -> dict:
+    state = _get_session_or_404(session_id)
+    return _build_org_resolver_response(state)
+
+
+@app.post("/api/sessions/{session_id}/org-resolver/decision")
+def post_org_resolver_decision(session_id: str, payload: OrgDecisionPayload) -> dict:
+    state = _get_session_or_404(session_id)
+    try:
+        apply_review_decision(
+            action=payload.action,
+            original=payload.original,
+            canonical=payload.canonical,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _build_org_resolver_response(state)
+
+
+@app.get("/api/org-resolver/aliases-yaml")
+def get_aliases_yaml() -> dict:
+    text = DEFAULT_ALIASES_PATH.read_text(encoding="utf-8") if DEFAULT_ALIASES_PATH.exists() else ""
+    return {"yaml_text": text}
+
+
+@app.put("/api/org-resolver/aliases-yaml")
+def put_aliases_yaml(payload: AliasesYamlPayload) -> dict:
+    import yaml
+
+    try:
+        parsed = yaml.safe_load(payload.yaml_text)
+    except yaml.YAMLError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid YAML syntax: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="aliases.yaml must be a YAML mapping.")
+    DEFAULT_ALIASES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DEFAULT_ALIASES_PATH.write_text(payload.yaml_text, encoding="utf-8")
+    return {"saved": True, "yaml_text": payload.yaml_text}
 
 
 class ExplorerFilterPayload(BaseModel):

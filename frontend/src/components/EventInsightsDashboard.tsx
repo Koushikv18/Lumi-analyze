@@ -15,30 +15,15 @@ import {
   YAxis,
 } from "recharts";
 import { Award, Building2, CalendarClock, CheckCircle2, CreditCard, Repeat, Users } from "lucide-react";
-import { CollegeAliasManager } from "@/components/CollegeAliasManager";
-import type { CollegeAliasResponse, EventInsightsResponse } from "@/lib/types";
+import type { EventInsightsResponse } from "@/lib/types";
 
 const COLORS = ["#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"];
 
 interface EventInsightsDashboardProps {
   insights: EventInsightsResponse;
-  collegeAliases?: CollegeAliasResponse | null;
-  isSavingAliases?: boolean;
-  onConfirmAliases?: (aliases: Record<string, string>) => Promise<void>;
-  onDismissAliasSuggestion?: (id: string) => Promise<void>;
-  onRemoveAliasVariant?: (variant: string) => Promise<void>;
-  onResetAliases?: () => Promise<void>;
 }
 
-export function EventInsightsDashboard({
-  insights,
-  collegeAliases,
-  isSavingAliases = false,
-  onConfirmAliases,
-  onDismissAliasSuggestion,
-  onRemoveAliasVariant,
-  onResetAliases,
-}: EventInsightsDashboardProps) {
+export function EventInsightsDashboard({ insights }: EventInsightsDashboardProps) {
   const {
     registrations_per_event,
     registrations_over_time,
@@ -312,7 +297,12 @@ export function EventInsightsDashboard({
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <h3 className="text-sm font-semibold text-slate-900">College / Institution Split</h3>
               <p className="mb-3 text-xs text-slate-500">
-                Top institutions across {college_split.unique_colleges.toLocaleString()} unique values
+                Top canonical organizations across {college_split.unique_colleges.toLocaleString()} resolved institutions
+                {college_split.unreviewed_count && college_split.unreviewed_count > 0 ? (
+                  <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                    {college_split.unreviewed_count} unreviewed
+                  </span>
+                ) : null}
               </p>
               <div className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
@@ -363,22 +353,6 @@ export function EventInsightsDashboard({
           )}
         </div>
       )}
-
-      {college_split &&
-        collegeAliases?.has_college_column &&
-        onConfirmAliases &&
-        onDismissAliasSuggestion &&
-        onRemoveAliasVariant &&
-        onResetAliases && (
-          <CollegeAliasManager
-            aliasData={collegeAliases}
-            isSaving={isSavingAliases}
-            onConfirmMerge={onConfirmAliases}
-            onDismissSuggestion={onDismissAliasSuggestion}
-            onRemoveVariant={onRemoveAliasVariant}
-            onReset={onResetAliases}
-          />
-        )}
 
       {/* Attendance & Payment Split Charts */}
       {(attendance_conversion || payment_conversion) && (

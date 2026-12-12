@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Set
 import pandas as pd
 
 from .ingestion import TableMeta
+from .org_resolver import extract_college_and_usn_data, resolve_organizations
 from .security import mask_email, mask_phone
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -305,22 +306,13 @@ def build_event_insights(
             ],
         }
 
-    # 4. College & Department split (only when matching columns exist)
-    college_counts: Counter[str] = Counter()
+    # 4. College & Department split (College uses 5-stage org_resolver canonicals)
     dept_counts: Counter[str] = Counter()
 
     for ctx in contexts:
         tname = ctx["table"]
         df = dataframes[tname]
         t_schema = schema["tables"].get(tname, [])
-        for col_meta in _find_cols_by_role(t_schema, "college"):
-            for raw in df[col_meta["column"]].dropna().tolist():
-                clean = re.sub(r"\s+", " ", str(raw).strip())
-                if not clean:
-                    continue
-                canonical = college_aliases.get(clean, clean)
-                college_counts[canonical] += 1
-
         for col_meta in _find_cols_by_role(t_schema, "department"):
             for raw in df[col_meta["column"]].dropna().tolist():
                 clean = re.sub(r"\s+", " ", str(raw).strip())
@@ -328,20 +320,33 @@ def build_event_insights(
                     dept_counts[clean] += 1
 
     college_split = None
-    if college_counts:
-        total_college_rows = sum(college_counts.values())
-        college_split = {
-            "unique_colleges": len(college_counts),
-            "total_tagged_rows": total_college_rows,
-            "top_colleges": [
-                {
-                    "college": k,
-                    "count": int(v),
-                    "pct": round((v / total_college_rows) * 100, 1),
-                }
-                for k, v in college_counts.most_common(12)
-            ],
-        }
+    college_counts_raw, usns_by_val = extract_college_and_usn_data(dataframes, schema, active_tables)
+    if college_counts_raw:
+        org_res = resolve_organizations(college_counts_raw, usns_by_val)
+        # Apply optional legacy per-session alias overrides if provided
+        canon_counts: Counter[str] = Counter()
+        for item in org_res["items"]:
+            if item["stage"] == "normalize" and item["confidence"] == 0.0:
+                continue
+            canon = college_aliases.get(item["original"], item["canonical"])
+            canon = college_aliases.get(canon, canon)
+            canon_counts[canon] += item["row_count"]
+        total_college_rows = sum(canon_counts.values())
+        if total_college_rows > 0:
+            college_split = {
+                "unique_colleges": len(canon_counts),
+                "total_tagged_rows": total_college_rows,
+                "unreviewed_count": org_res["summary"]["unreviewed_count"],
+                "auto_merged_variants": org_res["summary"]["auto_merged_variants"],
+                "top_colleges": [
+                    {
+                        "college": k,
+                        "count": int(v),
+                        "pct": round((v / total_college_rows) * 100, 1),
+                    }
+                    for k, v in canon_counts.most_common(12)
+                ],
+            }
 
     department_split = None
     if dept_counts:

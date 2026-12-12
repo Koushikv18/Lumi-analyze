@@ -59,7 +59,7 @@ def test_non_event_dataset_hides_event_insights():
         assert ev["supported_panels"] == []
 
 
-def test_college_alias_suggestions_require_confirmation_and_merge():
+def test_college_resolver_merges_confident_variants_and_supports_split():
     csv_data = (
         "reg_id,event_name,email,college\n"
         "R1,Hackathon,a@uni.edu,ABCIT\n"
@@ -73,34 +73,15 @@ def test_college_alias_suggestions_require_confirmation_and_merge():
         assert up.status_code == 200
         sid = up.json()["session_id"]
 
-        # Unconfirmed: variants remain separate
-        ev_before = client.get(f"/api/sessions/{sid}/event-insights").json()
-        assert ev_before["college_split"]["unique_colleges"] == 4
-
-        # Suggestions identify acronym + case cluster without hardcoding
-        al = client.get(f"/api/sessions/{sid}/college-aliases").json()
-        assert al["has_college_column"] is True
-        assert len(al["suggested_merges"]) >= 1
-        suggested_variants = {v["value"] for v in al["suggested_merges"][0]["variants"]}
-        assert {"ABCIT", "abcit", "ABC Institute of Technology"} <= suggested_variants
-
-        # Confirm merge into 'ABCIT'
-        upd = client.put(
-            f"/api/sessions/{sid}/college-aliases",
-            json={
-                "confirm_aliases": {
-                    "abcit": "ABCIT",
-                    "ABC Institute of Technology": "ABCIT",
-                }
-            },
-        )
-        assert upd.status_code == 200
-        assert upd.json()["confirmed_aliases"]["abcit"] == "ABCIT"
-
-        ev_after = client.get(f"/api/sessions/{sid}/event-insights").json()
-        assert ev_after["college_split"]["unique_colleges"] == 2
-        assert ev_after["college_split"]["top_colleges"][0] == {
-            "college": "ABCIT",
+        # Unambiguous acronym 'ABCIT' auto-merges into 'ABC Institute of Technology'
+        ev_auto = client.get(f"/api/sessions/{sid}/event-insights").json()
+        assert ev_auto["college_split"]["unique_colleges"] == 2
+        assert ev_auto["college_split"]["top_colleges"][0] == {
+            "college": "ABC Institute of Technology",
             "count": 3,
             "pct": 75.0,
         }
+
+        res = client.get(f"/api/sessions/{sid}/org-resolver").json()
+        assert res["has_org_column"] is True
+        assert res["summary"]["distinct_canonical"] == 2

@@ -9,6 +9,7 @@ import duckdb
 import pandas as pd
 
 from .ingestion import TableMeta
+from .org_resolver import extract_college_and_usn_data, resolve_organizations
 from .security import mask_personal_value, quote_identifier
 
 
@@ -147,6 +148,18 @@ def build_overview(
     time_trends: List[Dict[str, Any]] = []
     top_categories: List[Dict[str, Any]] = []
 
+    # Pre-resolve college canonicals across active scope so Overview charts match canonical names
+    college_counts_raw, usns_by_val = extract_college_and_usn_data(dataframes, schema, active_names)
+    college_raw_to_canon: Dict[str, str] = {}
+    college_unreviewed = 0
+    if college_counts_raw:
+        org_res = resolve_organizations(college_counts_raw, usns_by_val)
+        college_unreviewed = org_res["summary"]["unreviewed_count"]
+        for item in org_res["items"]:
+            canon = college_aliases.get(item["original"], item["canonical"])
+            canon = college_aliases.get(canon, canon)
+            college_raw_to_canon[item["original"]] = canon
+
     total_rows = 0
     total_cells = 0
     total_missing = 0
@@ -208,15 +221,13 @@ def build_overview(
                 if trend is not None:
                     time_trends.append(trend)
             elif c["type"] == "category" and not c.get("mask_by_default"):
-                vc = (
-                    df[col_name]
-                    .dropna()
-                    .astype(str)
-                    .str.replace(r"\s+", " ", regex=True)
-                    .str.strip()
-                )
-                if c.get("semantic_role") == "college" and college_aliases:
-                    vc = vc.map(lambda val: college_aliases.get(val, val))
+                vc_raw = df[col_name].dropna().astype(str).str.strip()
+                if c.get("semantic_role") == "college" and college_raw_to_canon:
+                    vc = vc_raw.map(lambda val: college_raw_to_canon.get(val, college_aliases.get(val, val)))
+                else:
+                    vc = vc_raw.str.replace(r"\s+", " ", regex=True)
+                    if c.get("semantic_role") == "college" and college_aliases:
+                        vc = vc.map(lambda val: college_aliases.get(val, val))
                 vc = vc[vc != ""].value_counts().head(10)
                 if not vc.empty:
                     top_categories.append(
@@ -224,6 +235,7 @@ def build_overview(
                             "table": tname,
                             "column": col_name,
                             "unique_count": c["unique_count"],
+                            "unreviewed_count": college_unreviewed if c.get("semantic_role") == "college" else 0,
                             "values": [
                                 {
                                     "label": str(mask_personal_value(k, col_name)),
@@ -248,15 +260,15 @@ def build_overview(
             for c in schema["tables"].get(tname, []):
                 if c["type"] == "category" and not c.get("mask_by_default"):
                     key = c.get("semantic_role") or c["column"].strip().lower()
-                    s_clean = (
-                        df[c["column"]]
-                        .dropna()
-                        .astype(str)
-                        .str.replace(r"\s+", " ", regex=True)
-                        .str.strip()
-                    )
-                    if c.get("semantic_role") == "college" and college_aliases:
-                        s_clean = s_clean.map(lambda val: college_aliases.get(val, val))
+                    s_raw = df[c["column"]].dropna().astype(str).str.strip()
+                    if c.get("semantic_role") == "college" and college_raw_to_canon:
+                        s_clean = s_raw.map(
+                            lambda val: college_raw_to_canon.get(val, college_aliases.get(val, val))
+                        )
+                    else:
+                        s_clean = s_raw.str.replace(r"\s+", " ", regex=True)
+                        if c.get("semantic_role") == "college" and college_aliases:
+                            s_clean = s_clean.map(lambda val: college_aliases.get(val, val))
                     role_buckets.setdefault(key, []).append(s_clean)
                     role_labels.setdefault(key, c.get("semantic_role") or c["column"])
 
@@ -271,6 +283,7 @@ def build_overview(
                     "table": "All Active Tables",
                     "column": role_labels[key].replace("_", " ").title(),
                     "unique_count": int(combined.nunique()),
+                    "unreviewed_count": college_unreviewed if key == "college" else 0,
                     "values": [
                         {
                             "label": str(mask_personal_value(k, key)),

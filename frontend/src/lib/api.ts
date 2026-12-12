@@ -6,6 +6,7 @@ import type {
   EventInsightsResponse,
   ExplorerFilter,
   ExplorerResponse,
+  OrgResolverResponse,
   OverviewResponse,
   SchemaResponse,
   UploadSession,
@@ -164,6 +165,48 @@ export async function updateCollegeAliases(
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function getOrgResolver(sessionId: string): Promise<OrgResolverResponse> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/org-resolver`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function postOrgDecision(
+  sessionId: string,
+  payload: {
+    action: "accept" | "reject" | "rename" | "split" | "undo" | "reset";
+    original?: string;
+    canonical?: string;
+  }
+): Promise<OrgResolverResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/org-resolver/decision`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function getAliasesYaml(): Promise<{ yaml_text: string }> {
+  const res = await fetch(`${API_BASE}/api/org-resolver/aliases-yaml`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function saveAliasesYaml(yaml_text: string): Promise<{ saved: boolean; yaml_text: string }> {
+  const res = await fetch(`${API_BASE}/api/org-resolver/aliases-yaml`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ yaml_text }),
   });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();

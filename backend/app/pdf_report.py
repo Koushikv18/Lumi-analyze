@@ -193,7 +193,9 @@ def generate_pdf_report(
                     f"{mask_personal_value(v['label'], cat['column'])} ({v['count']})"
                     for v in cat["values"][:5]
                 )
-            _kv_line(pdf, f"{cat['column']}:", top_str)
+            unrev = cat.get("unreviewed_count") or 0
+            label_suffix = f" ({unrev} unreviewed)" if unrev > 0 else ""
+            _kv_line(pdf, f"{cat['column']}{label_suffix}:", top_str)
 
     # 4. Event Insights (when supported)
     if event_insights.get("is_event_dataset"):
@@ -239,6 +241,9 @@ def generate_pdf_report(
         cs = event_insights.get("college_split")
         if cs:
             top_c = ", ".join(f"{c['college']} ({c['count']})" for c in cs["top_colleges"][:6])
+            unrev_c = cs.get("unreviewed_count") or 0
+            if unrev_c > 0:
+                top_c += f" [{unrev_c} unreviewed variants]"
             _kv_line(pdf, "Top Colleges:", top_c)
 
         ds = event_insights.get("department_split")

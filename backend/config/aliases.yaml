@@ -1,0 +1,87 @@
+# Editable college & organization alias configuration for Lumi-Analyze.
+# Each entry supports:
+#   canonical: Target standardized organization name
+#   city: Optional canonical city
+#   usn_codes: Optional list of 3-character USN/student-ID prefixes
+#   aliases: Known short forms or alternate official names
+#   never_merge_with: Canonical names that must never merge with this entry
+
+organizations:
+  - canonical: "RNS Institute of Technology"
+    city: "Bengaluru"
+    usn_codes: ["1RN", "1IB", "1RX"]
+    aliases:
+      - "RNSIT"
+      - "RNS IT"
+      - "R N Shetty Institute of Technology"
+      - "RNSIT Autonomous Institution"
+      - "RNSIT College"
+    never_merge_with:
+      - "RNS First Grade College"
+      - "RNS MBA"
+
+  - canonical: "BMS College of Engineering"
+    city: "Bengaluru"
+    usn_codes: ["1BM"]
+    aliases:
+      - "BMSCE"
+    never_merge_with:
+      - "BMS Institute of Technology and Management"
+
+  - canonical: "BMS Institute of Technology and Management"
+    city: "Bengaluru"
+    usn_codes: ["1BY"]
+    aliases:
+      - "BMSIT"
+      - "BMSIT&M"
+    never_merge_with:
+      - "BMS College of Engineering"
+
+  - canonical: "Dayananda Sagar College of Engineering"
+    city: "Bengaluru"
+    usn_codes: ["1DS"]
+    aliases:
+      - "DSCE"
+    never_merge_with:
+      - "Dayananda Sagar Academy of Technology and Management"
+      - "Dayananda Sagar University"
+
+  - canonical: "Dayananda Sagar Academy of Technology and Management"
+    city: "Bengaluru"
+    usn_codes: ["1DT"]
+    aliases:
+      - "DSATM"
+    never_merge_with:
+      - "Dayananda Sagar College of Engineering"
+      - "Dayananda Sagar University"
+
+  - canonical: "RV College of Engineering"
+    city: "Bengaluru"
+    usn_codes: ["1RV"]
+    aliases:
+      - "RVCE"
+    never_merge_with:
+      - "RV Institute of Technology and Management"
+      - "RV University"
+
+  - canonical: "RV Institute of Technology and Management"
+    city: "Bengaluru"
+    usn_codes: ["1RF"]
+    aliases:
+      - "RVITM"
+    never_merge_with:
+      - "RV College of Engineering"
+      - "RV University"
+
+# Short forms known to be ambiguous without full context in data
+ambiguous_acronyms:
+  - "BIT"
+  - "RIT"
+  - "MIT"
+  - "CIT"
+
+# Persisted user review decisions reused across uploads
+decisions:
+  accepted: {}
+  rejected_pairs: []
+  never_merge: []

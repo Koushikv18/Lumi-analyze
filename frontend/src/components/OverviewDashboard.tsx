@@ -242,6 +242,11 @@ export function OverviewDashboard({
                   </h3>
                   <p className="text-xs text-slate-500">
                     {cat.table} · {cat.unique_count.toLocaleString()} unique values
+                    {cat.unreviewed_count && cat.unreviewed_count > 0 ? (
+                      <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                        {cat.unreviewed_count} unreviewed
+                      </span>
+                    ) : null}
                   </p>
                 </div>
               </div>
