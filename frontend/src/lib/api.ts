@@ -1,5 +1,6 @@
 import type {
   AggFunc,
+  CollegeAliasResponse,
   ColumnClass,
   EventInsightsResponse,
   ExplorerFilter,
@@ -128,6 +129,30 @@ export async function exploreTable(
 
 export function getPdfReportUrl(sessionId: string): string {
   return `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/export/pdf`;
+}
+
+export async function getCollegeAliases(sessionId: string): Promise<CollegeAliasResponse> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/college-aliases`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function updateCollegeAliases(
+  sessionId: string,
+  payload: {
+    confirm_aliases?: Record<string, string>;
+    remove_variants?: string[];
+    dismiss_suggestion_ids?: string[];
+    reset?: boolean;
+  }
+): Promise<CollegeAliasResponse> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/college-aliases`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
 }
 
 export { API_BASE };

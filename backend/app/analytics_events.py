@@ -96,8 +96,10 @@ def build_event_insights(
     dataframes: Dict[str, pd.DataFrame],
     tables_meta: List[TableMeta],
     schema: Dict[str, Any],
+    college_aliases: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Compute adaptive event analytics, hiding any panel the data cannot support."""
+    college_aliases = college_aliases or {}
     excluded_rollups = _get_excluded_rollups(schema)
     active_tables = [m.name for m in tables_meta if m.name not in excluded_rollups]
     if not active_tables:
@@ -301,7 +303,6 @@ def build_event_insights(
 
     # 4. College & Department split (only when matching columns exist)
     college_counts: Counter[str] = Counter()
-    college_display: Dict[str, str] = {}
     dept_counts: Counter[str] = Counter()
 
     for ctx in contexts:
@@ -313,11 +314,8 @@ def build_event_insights(
                 clean = re.sub(r"\s+", " ", str(raw).strip())
                 if not clean:
                     continue
-                norm_key = clean.lower()
-                college_counts[norm_key] += 1
-                # Prefer uppercase/longest clean label observed
-                if norm_key not in college_display or len(clean) > len(college_display[norm_key]):
-                    college_display[norm_key] = clean
+                canonical = college_aliases.get(clean, clean)
+                college_counts[canonical] += 1
 
         for col_meta in _find_cols_by_role(t_schema, "department"):
             for raw in df[col_meta["column"]].dropna().tolist():
@@ -333,7 +331,7 @@ def build_event_insights(
             "total_tagged_rows": total_college_rows,
             "top_colleges": [
                 {
-                    "college": college_display[k],
+                    "college": k,
                     "count": int(v),
                     "pct": round((v / total_college_rows) * 100, 1),
                 }

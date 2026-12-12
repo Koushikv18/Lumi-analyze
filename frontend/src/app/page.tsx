@@ -10,14 +10,17 @@ import { UploadPanel } from "@/components/UploadPanel";
 import {
   endSession,
   endSessionBeacon,
+  getCollegeAliases,
   getEventInsights,
   getOverview,
   getPdfReportUrl,
   getSchema,
+  updateCollegeAliases,
   updateSchema,
   uploadFile,
 } from "@/lib/api";
 import type {
+  CollegeAliasResponse,
   ColumnClass,
   EventInsightsResponse,
   OverviewResponse,
@@ -32,6 +35,8 @@ export default function HomePage() {
   const [schema, setSchema] = useState<SchemaResponse | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [eventInsights, setEventInsights] = useState<EventInsightsResponse | null>(null);
+  const [collegeAliases, setCollegeAliases] = useState<CollegeAliasResponse | null>(null);
+  const [isSavingAliases, setIsSavingAliases] = useState(false);
   const [overviewTable, setOverviewTable] = useState<string>("");
   const [ignoredRelIds, setIgnoredRelIds] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
@@ -49,12 +54,14 @@ export default function HomePage() {
   }, [session]);
 
   const refreshAnalytics = useCallback(async (sid: string, tableFilter: string) => {
-    const [ov, ev] = await Promise.all([
+    const [ov, ev, aliases] = await Promise.all([
       getOverview(sid, tableFilter || undefined),
       getEventInsights(sid),
+      getCollegeAliases(sid),
     ]);
     setOverview(ov);
     setEventInsights(ev);
+    setCollegeAliases(aliases);
     if (!ev.is_event_dataset) {
       setActiveTab((prev) => (prev === "events" ? "overview" : prev));
     }
@@ -68,15 +75,17 @@ export default function HomePage() {
         await endSession(session.session_id).catch(() => {});
       }
       const nextSession = await uploadFile(file);
-      const [nextSchema, nextOverview, nextEvents] = await Promise.all([
+      const [nextSchema, nextOverview, nextEvents, nextAliases] = await Promise.all([
         getSchema(nextSession.session_id),
         getOverview(nextSession.session_id),
         getEventInsights(nextSession.session_id),
+        getCollegeAliases(nextSession.session_id),
       ]);
       setSession(nextSession);
       setSchema(nextSchema);
       setOverview(nextOverview);
       setEventInsights(nextEvents);
+      setCollegeAliases(nextAliases);
       setOverviewTable("");
       setIgnoredRelIds([]);
       setActiveTab("overview");
@@ -95,6 +104,7 @@ export default function HomePage() {
     setSchema(null);
     setOverview(null);
     setEventInsights(null);
+    setCollegeAliases(null);
     setOverviewTable("");
     setIgnoredRelIds([]);
     setError(null);
@@ -119,6 +129,25 @@ export default function HomePage() {
     if (!session) return;
     const ov = await getOverview(session.session_id, tbl || undefined);
     setOverview(ov);
+  };
+
+  const applyAliasUpdate = async (payload: Parameters<typeof updateCollegeAliases>[1]) => {
+    if (!session) return;
+    setIsSavingAliases(true);
+    try {
+      const updatedAliases = await updateCollegeAliases(session.session_id, payload);
+      setCollegeAliases(updatedAliases);
+      const [ov, ev] = await Promise.all([
+        getOverview(session.session_id, overviewTable || undefined),
+        getEventInsights(session.session_id),
+      ]);
+      setOverview(ov);
+      setEventInsights(ev);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update college aliases.");
+    } finally {
+      setIsSavingAliases(false);
+    }
   };
 
   return (
@@ -248,7 +277,21 @@ export default function HomePage() {
             )}
 
             {activeTab === "events" && eventInsights?.is_event_dataset && (
-              <EventInsightsDashboard insights={eventInsights} />
+              <EventInsightsDashboard
+                insights={eventInsights}
+                collegeAliases={collegeAliases}
+                isSavingAliases={isSavingAliases}
+                onConfirmAliases={async (confirm_aliases) =>
+                  applyAliasUpdate({ confirm_aliases })
+                }
+                onDismissAliasSuggestion={async (id) =>
+                  applyAliasUpdate({ dismiss_suggestion_ids: [id] })
+                }
+                onRemoveAliasVariant={async (variant) =>
+                  applyAliasUpdate({ remove_variants: [variant] })
+                }
+                onResetAliases={async () => applyAliasUpdate({ reset: true })}
+              />
             )}
 
             {activeTab === "explorer" && schema && (

@@ -200,3 +200,18 @@ export interface ExplorerResponse {
   total_pages: number;
   mask_pii: boolean;
 }
+
+export interface SuggestedAliasMerge {
+  id: string;
+  canonical: string;
+  variants: Array<{ value: string; count: number }>;
+  total_count: number;
+  reason: string;
+}
+
+export interface CollegeAliasResponse {
+  has_college_column: boolean;
+  confirmed_aliases: Record<string, string>;
+  suggested_merges: SuggestedAliasMerge[];
+  all_values: Array<{ value: string; count: number }>;
+}

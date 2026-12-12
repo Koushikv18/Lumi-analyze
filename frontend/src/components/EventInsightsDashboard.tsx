@@ -15,15 +15,30 @@ import {
   YAxis,
 } from "recharts";
 import { Award, Building2, CalendarClock, CheckCircle2, CreditCard, Repeat, Users } from "lucide-react";
-import type { EventInsightsResponse } from "@/lib/types";
+import { CollegeAliasManager } from "@/components/CollegeAliasManager";
+import type { CollegeAliasResponse, EventInsightsResponse } from "@/lib/types";
 
 const COLORS = ["#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"];
 
 interface EventInsightsDashboardProps {
   insights: EventInsightsResponse;
+  collegeAliases?: CollegeAliasResponse | null;
+  isSavingAliases?: boolean;
+  onConfirmAliases?: (aliases: Record<string, string>) => Promise<void>;
+  onDismissAliasSuggestion?: (id: string) => Promise<void>;
+  onRemoveAliasVariant?: (variant: string) => Promise<void>;
+  onResetAliases?: () => Promise<void>;
 }
 
-export function EventInsightsDashboard({ insights }: EventInsightsDashboardProps) {
+export function EventInsightsDashboard({
+  insights,
+  collegeAliases,
+  isSavingAliases = false,
+  onConfirmAliases,
+  onDismissAliasSuggestion,
+  onRemoveAliasVariant,
+  onResetAliases,
+}: EventInsightsDashboardProps) {
   const {
     registrations_per_event,
     registrations_over_time,
@@ -348,6 +363,22 @@ export function EventInsightsDashboard({ insights }: EventInsightsDashboardProps
           )}
         </div>
       )}
+
+      {college_split &&
+        collegeAliases?.has_college_column &&
+        onConfirmAliases &&
+        onDismissAliasSuggestion &&
+        onRemoveAliasVariant &&
+        onResetAliases && (
+          <CollegeAliasManager
+            aliasData={collegeAliases}
+            isSaving={isSavingAliases}
+            onConfirmMerge={onConfirmAliases}
+            onDismissSuggestion={onDismissAliasSuggestion}
+            onRemoveVariant={onRemoveAliasVariant}
+            onReset={onResetAliases}
+          />
+        )}
 
       {/* Attendance & Payment Split Charts */}
       {(attendance_conversion || payment_conversion) && (

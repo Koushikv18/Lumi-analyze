@@ -11,6 +11,7 @@ from fastapi import FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from .aliases import collect_college_counts, suggest_college_aliases
 from .analytics_events import build_event_insights
 from .analytics_overview import build_overview
 from .config import MAX_UPLOAD_BYTES, UPLOAD_ROOT
@@ -268,12 +269,14 @@ def get_overview(session_id: str, table: Optional[str] = None) -> dict:
     if table is not None and table not in state.dataframes:
         raise HTTPException(status_code=404, detail=f"Table '{table}' not found.")
     schema = get_resolved_schema(state)
+    college_aliases = state.schema_override.get("college_aliases", {})
     return build_overview(
         duck_conn=state.duck_conn,
         dataframes=state.dataframes,
         tables_meta=state.tables,
         schema=schema,
         selected_table=table,
+        college_aliases=college_aliases,
     )
 
 
@@ -281,11 +284,74 @@ def get_overview(session_id: str, table: Optional[str] = None) -> dict:
 def get_event_insights(session_id: str) -> dict:
     state = _get_session_or_404(session_id)
     schema = get_resolved_schema(state)
+    college_aliases = state.schema_override.get("college_aliases", {})
     return build_event_insights(
         dataframes=state.dataframes,
         tables_meta=state.tables,
         schema=schema,
+        college_aliases=college_aliases,
     )
+
+
+class CollegeAliasUpdatePayload(BaseModel):
+    confirm_aliases: Dict[str, str] = Field(default_factory=dict)
+    remove_variants: List[str] = Field(default_factory=list)
+    dismiss_suggestion_ids: List[str] = Field(default_factory=list)
+    reset: bool = False
+
+
+def _build_college_alias_response(state: SessionState) -> dict:
+    schema = get_resolved_schema(state)
+    excluded = {
+        r["table"]
+        for r in schema.get("rollup_tables", [])
+        if r.get("exclude_from_totals", True)
+    }
+    active_tables = [m.name for m in state.tables if m.name not in excluded] or [m.name for m in state.tables]
+    counts = collect_college_counts(state.dataframes, schema, active_tables)
+    confirmed: Dict[str, str] = state.schema_override.get("college_aliases", {})
+    dismissed = set(state.schema_override.get("dismissed_alias_ids", []))
+    suggestions = [
+        s for s in suggest_college_aliases(counts, confirmed) if s["id"] not in dismissed
+    ]
+    return {
+        "has_college_column": bool(counts),
+        "confirmed_aliases": confirmed,
+        "suggested_merges": suggestions,
+        "all_values": [
+            {"value": k, "count": int(v)} for k, v in counts.most_common(100)
+        ],
+    }
+
+
+@app.get("/api/sessions/{session_id}/college-aliases")
+def get_college_aliases(session_id: str) -> dict:
+    state = _get_session_or_404(session_id)
+    return _build_college_alias_response(state)
+
+
+@app.put("/api/sessions/{session_id}/college-aliases")
+def update_college_aliases(session_id: str, payload: CollegeAliasUpdatePayload) -> dict:
+    state = _get_session_or_404(session_id)
+    if payload.reset:
+        state.schema_override.pop("college_aliases", None)
+        state.schema_override.pop("dismissed_alias_ids", None)
+        return _build_college_alias_response(state)
+
+    aliases = state.schema_override.setdefault("college_aliases", {})
+    for variant, canonical in payload.confirm_aliases.items():
+        v_clean = variant.strip()
+        c_clean = canonical.strip()
+        if v_clean and c_clean and v_clean != c_clean:
+            aliases[v_clean] = c_clean
+    for variant in payload.remove_variants:
+        aliases.pop(variant, None)
+    if payload.dismiss_suggestion_ids:
+        dismissed = state.schema_override.setdefault("dismissed_alias_ids", [])
+        for sid_item in payload.dismiss_suggestion_ids:
+            if sid_item not in dismissed:
+                dismissed.append(sid_item)
+    return _build_college_alias_response(state)
 
 
 class ExplorerFilterPayload(BaseModel):
@@ -337,16 +403,19 @@ def explore_table(session_id: str, payload: ExplorerRequestPayload) -> dict:
 def export_pdf_report(session_id: str) -> Response:
     state = _get_session_or_404(session_id)
     schema = get_resolved_schema(state)
+    college_aliases = state.schema_override.get("college_aliases", {})
     overview = build_overview(
         duck_conn=state.duck_conn,
         dataframes=state.dataframes,
         tables_meta=state.tables,
         schema=schema,
+        college_aliases=college_aliases,
     )
     event_insights = build_event_insights(
         dataframes=state.dataframes,
         tables_meta=state.tables,
         schema=schema,
+        college_aliases=college_aliases,
     )
     pdf_bytes = generate_pdf_report(
         filename=state.filename,

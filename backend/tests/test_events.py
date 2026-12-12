@@ -57,3 +57,50 @@ def test_non_event_dataset_hides_event_insights():
         ev = client.get(f"/api/sessions/{sid}/event-insights").json()
         assert ev["is_event_dataset"] is False
         assert ev["supported_panels"] == []
+
+
+def test_college_alias_suggestions_require_confirmation_and_merge():
+    csv_data = (
+        "reg_id,event_name,email,college\n"
+        "R1,Hackathon,a@uni.edu,ABCIT\n"
+        "R2,Hackathon,b@uni.edu,abcit\n"
+        "R3,Hackathon,c@uni.edu,ABC Institute of Technology\n"
+        "R4,Hackathon,d@uni.edu,Delta University\n"
+    ).encode("utf-8")
+
+    with TestClient(app) as client:
+        up = client.post("/api/upload", files={"file": ("colleges.csv", io.BytesIO(csv_data), "text/csv")})
+        assert up.status_code == 200
+        sid = up.json()["session_id"]
+
+        # Unconfirmed: variants remain separate
+        ev_before = client.get(f"/api/sessions/{sid}/event-insights").json()
+        assert ev_before["college_split"]["unique_colleges"] == 4
+
+        # Suggestions identify acronym + case cluster without hardcoding
+        al = client.get(f"/api/sessions/{sid}/college-aliases").json()
+        assert al["has_college_column"] is True
+        assert len(al["suggested_merges"]) >= 1
+        suggested_variants = {v["value"] for v in al["suggested_merges"][0]["variants"]}
+        assert {"ABCIT", "abcit", "ABC Institute of Technology"} <= suggested_variants
+
+        # Confirm merge into 'ABCIT'
+        upd = client.put(
+            f"/api/sessions/{sid}/college-aliases",
+            json={
+                "confirm_aliases": {
+                    "abcit": "ABCIT",
+                    "ABC Institute of Technology": "ABCIT",
+                }
+            },
+        )
+        assert upd.status_code == 200
+        assert upd.json()["confirmed_aliases"]["abcit"] == "ABCIT"
+
+        ev_after = client.get(f"/api/sessions/{sid}/event-insights").json()
+        assert ev_after["college_split"]["unique_colleges"] == 2
+        assert ev_after["college_split"]["top_colleges"][0] == {
+            "college": "ABCIT",
+            "count": 3,
+            "pct": 75.0,
+        }

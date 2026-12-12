@@ -125,8 +125,10 @@ def build_overview(
     tables_meta: List[TableMeta],
     schema: Dict[str, Any],
     selected_table: Optional[str] = None,
+    college_aliases: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Compute overview metrics, distributions, trends over time, and top categories."""
+    college_aliases = college_aliases or {}
     excluded_rollups = _get_excluded_rollups(schema)
     meta_by_name = {m.name: m for m in tables_meta}
 
@@ -208,8 +210,11 @@ def build_overview(
                     df[col_name]
                     .dropna()
                     .astype(str)
+                    .str.replace(r"\s+", " ", regex=True)
                     .str.strip()
                 )
+                if c.get("semantic_role") == "college" and college_aliases:
+                    vc = vc.map(lambda val: college_aliases.get(val, val))
                 vc = vc[vc != ""].value_counts().head(10)
                 if not vc.empty:
                     top_categories.append(
@@ -241,7 +246,16 @@ def build_overview(
             for c in schema["tables"].get(tname, []):
                 if c["type"] == "category" and not c.get("mask_by_default"):
                     key = c.get("semantic_role") or c["column"].strip().lower()
-                    role_buckets.setdefault(key, []).append(df[c["column"]].dropna().astype(str).str.strip())
+                    s_clean = (
+                        df[c["column"]]
+                        .dropna()
+                        .astype(str)
+                        .str.replace(r"\s+", " ", regex=True)
+                        .str.strip()
+                    )
+                    if c.get("semantic_role") == "college" and college_aliases:
+                        s_clean = s_clean.map(lambda val: college_aliases.get(val, val))
+                    role_buckets.setdefault(key, []).append(s_clean)
                     role_labels.setdefault(key, c.get("semantic_role") or c["column"])
 
         for key, series_list in role_buckets.items():
