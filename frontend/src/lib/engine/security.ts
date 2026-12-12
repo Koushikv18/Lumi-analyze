@@ -209,6 +209,7 @@ export function maskPersonalValue(value: unknown, columnHint = ""): unknown {
   }
 
   if (
+    /\bmember(?!ship)|captain/.test(hint) ||
     hint.includes("participant") ||
     hint.includes("lead") ||
     hint.includes("attendee") ||
