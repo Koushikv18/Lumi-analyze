@@ -20,6 +20,7 @@ import { DataHubPanel } from "@/components/DataHubPanel";
 import { EventInsightsDashboard } from "@/components/EventInsightsDashboard";
 import { OrgResolverPanel } from "@/components/OrgResolverPanel";
 import { StoryDashboard } from "@/components/StoryDashboard";
+import { AuditPanel } from "@/components/AuditPanel";
 import { UploadPanel } from "@/components/UploadPanel";
 import {
   addUserRelationship,
@@ -111,7 +112,9 @@ export default function HomePage() {
     }
   };
 
+  const [auditFile, setAuditFile] = useState<File | null>(null);
   const handleUpload = async (file: File) => {
+    setAuditFile(/\.(xlsx|xls|csv)$/i.test(file.name) ? file : null);
     setIsUploading(true);
     setUploadError(null);
     setProgress({ stage: "Opening file", pct: 2 });
@@ -173,6 +176,7 @@ export default function HomePage() {
   };
 
   const handleResetSession = async () => {
+    setAuditFile(null);
     await clearBrowserSession();
     setSession(null);
     setPendingCsvBundle(null);
@@ -608,6 +612,7 @@ export default function HomePage() {
               </div>
             )}
 
+            {activeTab === "data" && auditFile && <AuditPanel file={auditFile} />}
             {activeTab === "data" && (
               <DataHubPanel
                 sessionId={session.session_id}
