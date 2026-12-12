@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import * as XLSX from "xlsx";
 import { cleanSheets, type Renames } from "@/lib/engine/clean";
+import { breakdowns } from "@/lib/engine/history";
+import { HistoryPanel } from "./HistoryPanel";
 import { insights } from "@/lib/engine/insights";
 import { auditWorkbook, type Sheet } from "@/lib/engine/audit";
 
@@ -88,6 +90,13 @@ export function AuditPanel({ file }: { file: File }) {
       <Table head={["College", ...x.events.map((e) => e.event)]} rows={x.colleges.slice(0, 10).map((c) => [c.college,
         ...x.events.map((e) => result.entries.filter((r) => r.college === c.college && r.event === e.event).reduce((n, r) => n + r.keys.length, 0))])} />
       <p>Data quality: {q.invalidEmails} invalid emails, {q.invalidPhones} invalid phones, {q.missingCollege} missing colleges, {q.duplicateRows} duplicate rows.</p>
+      {Object.entries(breakdowns(clean.sheets, result.sheets.map((z) => z.headerRow))).map(([title, counts]) => (
+        <div key={title}>
+          <h3 className="font-semibold">{title}</h3>
+          <Table head={["Value", "Rows"]} rows={Object.entries(counts).slice(0, 31)} />
+        </div>
+      ))}
+      <HistoryPanel />
       <p>{x.repeat} people joined more than one event.</p>
       <h2 className="text-lg font-semibold">Action plan (ideas to test, not proven causes)</h2>
       <ol className="list-decimal space-y-2 pl-5">
