@@ -46,9 +46,18 @@ export function TableExplorer({ sessionId, tables, schema }: TableExplorerProps)
 
   const activeTableMeta = tables.find((t) => t.name === selectedTable) ?? tables[0];
   const columns = activeTableMeta?.columns ?? [];
-  const numericCols = (schema.tables[activeTableMeta?.name ?? ""] ?? [])
-    .filter((c) => c.type === "number")
+  const tableSchemaCols = schema.tables[activeTableMeta?.name ?? ""] ?? [];
+  const protectedColSet = new Set(
+    tableSchemaCols
+      .filter((c) => c.type === "personal_data" || c.mask_by_default)
+      .map((c) => c.column)
+  );
+  const numericCols = tableSchemaCols
+    .filter((c) => c.type === "number" && (!maskPii || !protectedColSet.has(c.column)))
     .map((c) => c.column);
+  const allowedAggCols = (numericCols.length > 0 ? numericCols : columns).filter(
+    (c) => !maskPii || !protectedColSet.has(c)
+  );
 
   const runQuery = useCallback(
     async (targetPage = page) => {
@@ -226,7 +235,7 @@ export function TableExplorer({ sessionId, tables, schema }: TableExplorerProps)
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
                 >
                   <option value="">Select column...</option>
-                  {(numericCols.length > 0 ? numericCols : columns).map((c) => (
+                  {allowedAggCols.map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>

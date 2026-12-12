@@ -126,6 +126,19 @@ def query_table_explorer(
         else:
             if agg_column not in col_set:
                 raise HTTPException(status_code=400, detail=f"Unknown aggregation column '{agg_column}'.")
+            target_meta = col_meta_map.get(agg_column, {})
+            is_protected = (
+                target_meta.get("type") == "personal_data"
+                or bool(target_meta.get("mask_by_default"))
+            )
+            if mask_pii and is_protected:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Only 'count' aggregation is allowed on masked or personal column "
+                        f"'{agg_column}' while PII masking is enabled."
+                    ),
+                )
             qa = quote_identifier(agg_column)
             sql_fn = {"sum": "SUM", "avg": "AVG", "min": "MIN", "max": "MAX"}[agg_func]
             if agg_func in {"sum", "avg"}:

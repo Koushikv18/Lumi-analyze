@@ -70,3 +70,53 @@ def test_explorer_filter_sort_group_and_masking():
             json={"table": "staff", "sort_by": "amount; DROP TABLE staff;"},
         )
         assert bad.status_code == 400
+
+
+def test_explorer_blocks_minmax_on_masked_or_personal_columns():
+    csv_data = (
+        "id,dept,full_name,email,phone,amount\n"
+        "1,Eng,Alice Rao,alice@acme.com,9876543210,100\n"
+        "2,Eng,Zara Khan,zara@acme.com,9876543219,200\n"
+    ).encode("utf-8")
+
+    with TestClient(app) as client:
+        up = client.post("/api/upload", files={"file": ("people.csv", io.BytesIO(csv_data), "text/csv")})
+        assert up.status_code == 200
+        sid = up.json()["session_id"]
+
+        for col in ("email", "phone", "full_name"):
+            for op in ("min", "max", "sum", "avg"):
+                r = client.post(
+                    f"/api/sessions/{sid}/explore",
+                    json={
+                        "table": "people",
+                        "group_by": "dept",
+                        "agg_func": op,
+                        "agg_column": col,
+                        "mask_pii": True,
+                    },
+                )
+                assert r.status_code == 400
+                assert "Only 'count'" in r.json()["detail"]
+
+        # Count is still allowed when mask_pii is True
+        cnt_ok = client.post(
+            f"/api/sessions/{sid}/explore",
+            json={"table": "people", "group_by": "dept", "agg_func": "count", "mask_pii": True},
+        )
+        assert cnt_ok.status_code == 200
+        assert cnt_ok.json()["rows"][0] == {"dept": "Eng", "row_count": 2}
+
+        # Explicit unmasking allows min/max
+        unmasked_ok = client.post(
+            f"/api/sessions/{sid}/explore",
+            json={
+                "table": "people",
+                "group_by": "dept",
+                "agg_func": "min",
+                "agg_column": "email",
+                "mask_pii": False,
+            },
+        )
+        assert unmasked_ok.status_code == 200
+        assert unmasked_ok.json()["rows"][0] == {"dept": "Eng", "min_email": "alice@acme.com"}
