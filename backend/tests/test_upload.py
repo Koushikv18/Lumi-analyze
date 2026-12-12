@@ -145,3 +145,55 @@ def test_numeric_phone_and_id_with_blanks_strips_dot_zero():
         for v in phones + reg_ids:
             if v is not None:
                 assert ".0" not in str(v)
+
+
+def test_forward_fill_team_ids_stops_at_blanks_and_skips_status_text():
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Teams"
+    ws.append(["Team_ID", "Name", "USN"])
+    ws.append(["CYEE001 - change in team -", "Alice", "1RN24CS001"])
+    ws.append(["done", "Bob", None])
+    ws.append([None, "Carol", None])
+    ws.append([None, None, None])  # blank separator row resets block!
+    ws.append([None, "Orphan", "1RN24CS099"])
+    ws.append(["CYEE002", "Dave", "1RN24CS004"])
+    ws.append([None, "Eve", "1RN24CS005"])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    with TestClient(app) as client:
+        up = client.post(
+            "/api/upload",
+            files={
+                "file": (
+                    "teams.xlsx",
+                    buf,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert up.status_code == 200
+        sid = up.json()["session_id"]
+
+        exp = client.post(
+            f"/api/sessions/{sid}/explore",
+            json={"table": "Teams", "mask_pii": False},
+        ).json()
+        rows = exp["rows"]
+        # Row 0: CYEE001 - change in team - (team ID intact)
+        assert rows[0]["Team_ID"].startswith("CYEE001")
+        # Row 1: status 'done' preserved, not overwritten and not propagated
+        assert rows[1]["Team_ID"] == "done"
+        # Row 2: blank inside CYEE001 block -> filled with CYEE001 (not 'done')
+        assert rows[2]["Team_ID"] == "CYEE001"
+        # Row 3: after blank separator row -> NOT filled!
+        assert rows[3]["Team_ID"] is None
+        # Row 4 & 5: second block filled with CYEE002
+        assert rows[4]["Team_ID"] == "CYEE002"
+        assert rows[5]["Team_ID"] == "CYEE002"
+        # Non-team column USN was NOT forward-filled
+        assert rows[1]["USN"] is None
+        assert rows[2]["USN"] is None

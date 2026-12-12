@@ -19,6 +19,8 @@ from .security import open_sqlite_readonly, quote_identifier
 SUMMARY_TOKEN_RE = re.compile(r"^[A-Za-z0-9 _.\-()]+(=|:)\s*[\d.,]+")
 EMAIL_LIKE_RE = re.compile(r"@")
 LONG_DIGITS_RE = re.compile(r"\d{7,}")
+TEAM_ID_PREFIX_RE = re.compile(r"^[A-Za-z]{1,8}[\-_]?\d+[A-Za-z0-9_\-]*$")
+STATUS_NOISE_WORDS = {"done", "ok", "yes", "no", "na", "n/a", "absent", "present", "paid", "unpaid", "cancel", "cancelled", "pending"}
 PHONE_OR_ID_TOKENS = {
     "phone",
     "mobile",
@@ -157,6 +159,89 @@ def _detect_excel_header_row(rows: List[List[Any]]) -> tuple[Optional[int], int,
     return None, data_start, banner_texts
 
 
+def _is_valid_team_id(val: Any, allow_numeric: bool = False) -> Optional[str]:
+    """Return normalized team ID if value looks like a team/registration ID, else None."""
+    if _is_empty_cell(val):
+        return None
+    s = str(val).strip()
+    if s.lower() in STATUS_NOISE_WORDS:
+        return None
+    head = s.split(" - ", 1)[0].strip()
+    if TEAM_ID_PREFIX_RE.match(head):
+        return head
+    if allow_numeric and re.fullmatch(r"\d{1,12}(\.0)?", head):
+        return head.removesuffix(".0")
+    return None
+
+
+def _forward_fill_team_ids(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Forward-fill team/registration IDs within contiguous blocks before dropping blank rows.
+    Stops at blank rows and never propagates status text such as 'done'.
+    """
+    if df.empty or len(df.columns) == 0:
+        return df
+
+    work = df.replace(r"^\s*$", pd.NA, regex=True).copy()
+    row_is_blank = work.isna().all(axis=1)
+
+    for col_idx, col in enumerate(work.columns):
+        col_lower = str(col).lower().strip()
+        tokens = {t for t in re.split(r"[^a-z0-9]+", col_lower) if t}
+        if tokens & {"usn", "student", "email", "phone", "mobile", "contact", "roll"}:
+            continue
+
+        is_id_header = (
+            "id" in tokens
+            or "team" in tokens
+            or col_lower.endswith("_id")
+            or col_lower.endswith(" id")
+        )
+        if not is_id_header and col_idx != 0:
+            continue
+
+        non_blank_col = work.loc[~row_is_blank, col].dropna()
+        if non_blank_col.empty:
+            continue
+
+        allow_numeric = "team" in tokens
+        valid_ids = [
+            tid for v in non_blank_col.tolist() if (tid := _is_valid_team_id(v, allow_numeric=allow_numeric)) is not None
+        ]
+        if not valid_ids:
+            continue
+
+        # Only treat as block-grouped team ID if there are blank cells on non-empty rows
+        missing_in_non_blank = int((~row_is_blank).sum()) - len(non_blank_col)
+        if missing_in_non_blank <= 0:
+            continue
+
+        # Require alphanumeric team IDs unless header explicitly specifies 'team'
+        if not allow_numeric and (len(valid_ids) / len(non_blank_col)) < 0.25:
+            continue
+
+        current_id: Optional[str] = None
+        for idx in range(len(work)):
+            if bool(row_is_blank.iloc[idx]):
+                current_id = None
+                continue
+
+            val = work.iat[idx, col_idx]
+            if not _is_empty_cell(val):
+                tid = _is_valid_team_id(val, allow_numeric=allow_numeric)
+                if tid is not None:
+                    current_id = tid
+                else:
+                    # Single-cell section banner resets block
+                    non_null_row_count = int(work.iloc[idx].notna().sum())
+                    if non_null_row_count == 1:
+                        current_id = None
+            elif current_id is not None:
+                work.iat[idx, col_idx] = current_id
+
+    return work
+
+
 def _clean_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """Drop completely blank rows and columns, and normalize numeric phone/ID floats to strings."""
     initial_rows = len(df)
@@ -248,7 +333,7 @@ def load_csv(file_path: Path, original_name: str) -> tuple[Dict[str, pd.DataFram
     df: Optional[pd.DataFrame] = None
     for encoding in ("utf-8-sig", "utf-8", "latin-1"):
         try:
-            df = pd.read_csv(file_path, encoding=encoding, keep_default_na=True)
+            df = pd.read_csv(file_path, encoding=encoding, keep_default_na=True, skip_blank_lines=False)
             break
         except UnicodeDecodeError as exc:
             last_error = exc
@@ -262,6 +347,7 @@ def load_csv(file_path: Path, original_name: str) -> tuple[Dict[str, pd.DataFram
     if df is None:
         raise HTTPException(status_code=400, detail=f"Unable to decode CSV text: {last_error}")
 
+    df = _forward_fill_team_ids(df)
     df, blank_removed = _clean_dataframe(df)
     if df.empty or len(df.columns) == 0:
         raise HTTPException(status_code=400, detail="CSV file contains no non-empty rows or columns.")
@@ -337,6 +423,7 @@ def load_xlsx(file_path: Path) -> tuple[Dict[str, pd.DataFrame], List[TableMeta]
             headers = _make_unique_headers([raw_headers[c] for c in active_col_indices])
             filtered_rows = [[r[c] for c in active_col_indices] for r in data_rows]
             df = pd.DataFrame(filtered_rows, columns=headers)
+            df = _forward_fill_team_ids(df)
             df, blank_removed = _clean_dataframe(df)
             if df.empty or len(df.columns) == 0:
                 continue
