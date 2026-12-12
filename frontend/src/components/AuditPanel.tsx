@@ -65,7 +65,7 @@ export function AuditPanel({ file }: { file: File }) {
       </div>
       {result.sheets.map((s) => (
         <details key={s.sheet} className="rounded-lg border p-3">
-          <summary>{s.sheet}: {s.rowsRead} rows, {s.people} people, {s.skipped.length} skipped</summary>
+          <summary>{s.sheet}: {s.rowsRead} rows, {s.people} people, {s.skipped.length} skipped{s.declaredTotal === null ? "" : `, sheet banner says total=${s.declaredTotal}`}</summary>
           <p className="mt-2 text-sm">Header row: {s.headerRow ?? "not found"}. Name columns: {s.personColumns.join(", ") || "none"}</p>
           <ul className="mt-2 max-h-48 overflow-auto text-sm">
             {s.skipped.map((k) => <li key={k.row}>Row {k.row}: {k.reason}</li>)}
