@@ -1,15 +1,24 @@
 "use client";
 import { useEffect, useState } from "react";
 import * as XLSX from "xlsx";
+import { cleanSheets, type Renames } from "@/lib/engine/clean";
 import { insights } from "@/lib/engine/insights";
-import { auditWorkbook } from "@/lib/engine/audit";
+import { auditWorkbook, type Sheet } from "@/lib/engine/audit";
 
 export function AuditPanel({ file }: { file: File }) {
-  const [result, setResult] = useState<ReturnType<typeof auditWorkbook> | null>(null);
+  const [raw, setRaw] = useState<Sheet[] | null>(null);
+  const [history, setHistory] = useState<Renames[]>(() => {
+    try { return [JSON.parse(localStorage.getItem("lumi-college-renames") || "{}")]; } catch { return [{}]; }
+  });
+  const renames = history[history.length - 1];
+  const save = (next: Renames[]) => {
+    setHistory(next);
+    try { localStorage.setItem("lumi-college-renames", JSON.stringify(next[next.length - 1])); } catch {}
+  };
   const [error, setError] = useState("");
   useEffect(() => {
     let live = true;
-    setResult(null);
+    setRaw(null);
     setError("");
     file.arrayBuffer().then((buf) => {
       const wb = XLSX.read(buf, { type: "array" });
@@ -17,14 +26,29 @@ export function AuditPanel({ file }: { file: File }) {
         name,
         rows: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: "", blankrows: true }),
       }));
-      if (live) setResult(auditWorkbook(sheets));
+      if (live) setRaw(sheets);
     }).catch((e) => live && setError(String(e)));
     return () => { live = false; };
   }, [file]);
 
   if (error) return <p role="alert">Audit failed: {error}</p>;
-  if (!result) return <p>Auditing sheets…</p>;
+  if (!raw) return <p>Auditing sheets…</p>;
+  const clean = cleanSheets(raw, auditWorkbook(raw).sheets.map((q) => q.headerRow), renames);
+  const result = auditWorkbook(clean.sheets);
   const t = result.totals;
+  const q = clean.quality;
+  const rename = (from: string, to: string) => {
+    const target = to.trim().toUpperCase();
+    if (!target || target === from) return;
+    const moved = Object.fromEntries(Object.entries(renames).map(([k, v]) => [k, v === from ? target : v]));
+    save([...history, { ...moved, [from]: target }]);
+  };
+  const download = () => {
+    const wb = XLSX.utils.book_new();
+    clean.sheets.forEach((s) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s.rows), s.name.slice(0, 31)));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(clean.log), "Lumi change log");
+    XLSX.writeFile(wb, "cleaned.xlsx");
+  };
   const x = insights(result.entries);
   return (
     <section className="mb-6 space-y-4">
@@ -50,6 +74,20 @@ export function AuditPanel({ file }: { file: File }) {
       <Table head={["Event", "People", "Teams", "Avg size", "Share"]} rows={x.events.map((e) => [e.event, e.people, e.teams, e.size, `${e.share}%`])} />
       <h2 className="text-lg font-semibold">Colleges</h2>
       <Table head={["College", "People", "Events"]} rows={x.colleges.slice(0, 10).map((c) => [c.college, c.people, c.events])} />
+      <h3 className="font-semibold">Merge or rename colleges</h3>
+      <p className="text-sm">Type the same name for two colleges to merge them, then press Enter.</p>
+      <div className="flex flex-wrap gap-2">
+        {x.colleges.map((c) => (
+          <input key={c.college} aria-label={`Rename ${c.college}`} defaultValue={c.college} className="rounded border p-2 text-sm"
+            onKeyDown={(e) => e.key === "Enter" && rename(c.college, e.currentTarget.value)} />
+        ))}
+      </div>
+      <button className="mr-2 rounded border px-3 py-2" disabled={history.length < 2} onClick={() => save(history.slice(0, -1))}>Undo</button>
+      <button className="rounded border px-3 py-2" onClick={download}>Download cleaned .xlsx</button>
+      <h3 className="font-semibold">College × event (people)</h3>
+      <Table head={["College", ...x.events.map((e) => e.event)]} rows={x.colleges.slice(0, 10).map((c) => [c.college,
+        ...x.events.map((e) => result.entries.filter((r) => r.college === c.college && r.event === e.event).reduce((n, r) => n + r.keys.length, 0))])} />
+      <p>Data quality: {q.invalidEmails} invalid emails, {q.invalidPhones} invalid phones, {q.missingCollege} missing colleges, {q.duplicateRows} duplicate rows.</p>
       <p>{x.repeat} people joined more than one event.</p>
       <h2 className="text-lg font-semibold">Action plan (ideas to test, not proven causes)</h2>
       <ol className="list-decimal space-y-2 pl-5">
