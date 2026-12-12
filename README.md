@@ -1,45 +1,29 @@
 # Lumi-Analyze
 
-A local-first web application for inspecting and analyzing event registration databases and arbitrary tabular datasets (`.csv`, `.xlsx`, `.sqlite` / `.db` / `.sqlite3`).
+A 100% browser-only web application for inspecting and analyzing event registration workbooks and arbitrary tabular datasets (`.csv`, `.xlsx`, `.json`, `.parquet`, `.sqlite` / `.db` / `.sqlite3`) using DuckDB-WASM inside a dedicated Web Worker. Zero server uploads and ready to deploy on Vercel.
 
 ## Stack
 
-- **Backend:** Python, FastAPI, DuckDB, pandas, openpyxl, fpdf2
-- **Frontend:** Next.js (TypeScript), Tailwind CSS, Recharts
+- **Framework:** Next.js 15, React 19, TypeScript, Tailwind CSS, Recharts
+- **In-Browser Engine:** DuckDB-WASM (`@duckdb/duckdb-wasm` in a Web Worker), `sql.js` (SQLite), `hyparquet` (Apache Parquet), SheetJS (`xlsx`), PapaParse, `js-yaml`, `jspdf`
+- **Tests:** Vitest
 
 ## Features
 
-1. **Secure Local Upload:** Supports CSV, multi-sheet Excel (`.xlsx`), and SQLite databases with clear errors for invalid, empty, or malformed files.
-2. **Automatic Schema & Relationship Detection:** Classifies columns as `id`, `date`, `category`, `number`, `text`, or `personal_data` (emails, phones, names), detects foreign keys, shared entities, and rollup/subset tables, and lets you override any classification or relationship.
-3. **Automatic Overview Dashboard:** Row counts, missing value profile, exact duplicate detection, numeric histograms, time-series trends (when date columns exist), and top categories powered by local DuckDB queries.
-4. **Adaptive Event Insights:** Automatically surfaces registrations per event, registrations over time, peak sign-up periods, repeat attendees across events, college/department splits, and attendance/payment conversion when matching columns exist—and hides any panel the dataset does not support.
-5. **Table Explorer:** Filter, search, sort, and group-by (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`) with emails and phone numbers masked by default.
-6. **PDF Report Export:** One-click downloadable PDF summary with PII masked by default.
+1. **Browser-Only Multi-Format Ingestion:** Supports CSV (with delimiter, encoding, decimal comma, and day-first date detection + interactive preview), multi-sheet Excel (`.xlsx` with banner skipping and block team-ID forward-fill), JSON/JSONL, Apache Parquet, and SQLite (via `sql.js` reading declared tables, views, primary keys, and foreign keys). Includes live progress reporting and device-memory file size checks.
+2. **Automatic Schema & Relationship Detection:** Prioritizes declared primary/foreign keys and views, classifies columns using name + value analysis (`id`, `date`, `category`, `number`, `text`, `personal_data`) while protecting ISBNs/order numbers/long IDs from false phone detection, and lets you override types or relationships locally.
+3. **5-Stage Organization/College Name Resolver:** Normalizes initials/abbreviations/cities, matches editable YAML aliases + saved user review decisions, resolves unambiguous acronyms (never guessing ambiguous ones like `BIT`/`RIT`), performs guarded fuzzy matching, and learns USN prefix evidence to support or flag conflicts.
+4. **Automatic Overview & Adaptive Event Insights:** KPIs, duplicate/missing-value profiles, numeric histograms, time trends, canonical categories, registrations per event, repeat attendees (masked), attendance conversion, payment conversion, and rollup exclusion. Unsupported event panels remain hidden for non-event datasets.
+5. **DuckDB-WASM Table Explorer & PDF Export:** Parameterized filter, search, sort, and group-by (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX` — blocking non-count aggregations on masked/personal columns when PII masking is on), plus client-side PDF report generation via `jsPDF` with emails, phones, names, and student IDs masked.
+6. **One-Click Synthetic Demo Dataset:** Loads an in-memory multi-sheet synthetic workbook directly in the browser with zero real data.
 
-## Privacy & Security Guarantees
+## Privacy Guarantees
 
-- **Zero hardcoded schema:** All table, column, and panel logic derives from automatic schema detection and user overrides.
-- **PII masking by default:** Emails and phone numbers are masked in the UI, repeat-attendee summaries, and PDF exports by default.
-- **100% local processing:** No uploaded data leaves your machine.
-- **Untrusted upload hardening:** 50 MB file size limit, magic-byte validation, SQLite opened strictly read-only (`?mode=ro` + `PRAGMA query_only = ON`) without executing uploaded SQL, and automatic upload cleanup when a session ends or expires.
+- **In-memory data only:** Uploaded files and rows stay strictly inside browser worker memory and are discarded on reset/tab close.
+- **Metadata-only persistence:** Only your organization review decisions (`aliases.yaml`) and structural schema overrides are saved in `localStorage` — never row values or PII.
+- **Zero external requests:** DuckDB-WASM and `sql.js` WASM assets are copied into `public/` at install/build time (`scripts/copy-wasm.mjs`) so no CDN requests or external extension downloads occur at runtime.
 
 ## Setup & Running Locally
-
-### 1. Backend (FastAPI + DuckDB)
-
-```bash
-cd backend
-python -m venv .venv
-# Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
-
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
-
-### 2. Frontend (Next.js)
 
 ```bash
 cd frontend
@@ -47,13 +31,19 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` in your browser. Set `NEXT_PUBLIC_API_BASE` if running the backend on a non-default URL.
+Open `http://localhost:3000` in your browser.
 
-## Running Tests
+## Running Tests & Production Build
 
 ```bash
-cd backend
-pytest -v
+cd frontend
+npm test
+npm run build
 ```
 
-Tests cover file upload validation, read-only SQLite ingestion, schema classification, relationship inference, overview metrics, adaptive event insights, DuckDB table explorer queries, PII masking, PDF export, a synthetic unrelated retail SQLite database, and direct count parity checks against `data/EVENTS.xlsx` (when present).
+## Deploying to Vercel
+
+- **Framework Preset:** Next.js
+- **Root Directory:** `frontend`
+- **Build Command:** `npm run build` (default; runs `node scripts/copy-wasm.mjs && next build`)
+- **Output Directory:** `.next` (default)

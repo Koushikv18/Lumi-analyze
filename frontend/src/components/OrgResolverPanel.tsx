@@ -13,7 +13,8 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { getAliasesYaml, saveAliasesYaml } from "@/lib/api";
+import { parseAliasesYaml } from "@/lib/engine/orgResolver";
+import { loadStoredAliasesYaml } from "@/lib/storage";
 import type { OrgResolvedItem, OrgResolverResponse } from "@/lib/types";
 
 interface OrgResolverPanelProps {
@@ -24,7 +25,7 @@ interface OrgResolverPanelProps {
     original?: string;
     canonical?: string;
   }) => Promise<void>;
-  onYamlSaved: () => Promise<void>;
+  onYamlSaved: (yamlText: string) => Promise<void>;
 }
 
 export function OrgResolverPanel({
@@ -56,11 +57,10 @@ export function OrgResolverPanel({
     return true;
   });
 
-  const openYamlEditor = async () => {
+  const openYamlEditor = () => {
     setYamlError(null);
     try {
-      const res = await getAliasesYaml();
-      setYamlText(res.yaml_text);
+      setYamlText(loadStoredAliasesYaml());
       setYamlOpen(true);
     } catch (err) {
       setYamlError(err instanceof Error ? err.message : "Failed to load aliases.yaml");
@@ -70,9 +70,9 @@ export function OrgResolverPanel({
   const handleSaveYaml = async () => {
     setYamlError(null);
     try {
-      await saveAliasesYaml(yamlText);
+      parseAliasesYaml(yamlText);
       setYamlOpen(false);
-      await onYamlSaved();
+      await onYamlSaved(yamlText);
     } catch (err) {
       setYamlError(err instanceof Error ? err.message : "Invalid YAML");
     }

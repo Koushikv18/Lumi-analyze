@@ -1,10 +1,10 @@
-# Editable college & organization alias configuration for Lumi-Analyze.
-# Each entry supports:
-#   canonical: Target standardized organization name
-#   city: Optional canonical city
-#   usn_codes: Optional list of 3-character USN/student-ID prefixes
-#   aliases: Known short forms or alternate official names
-#   never_merge_with: Canonical names that must never merge with this entry
+/**
+ * Default aliases.yaml configuration and localStorage persistence for user decisions ONLY.
+ * Never stores any data rows locally.
+ */
+
+export const DEFAULT_ALIASES_YAML = `# Editable college & organization alias configuration for Lumi-Analyze.
+# Stored locally in your browser (decisions only, never data rows).
 
 organizations:
   - canonical: "RNS Institute of Technology"
@@ -73,15 +73,14 @@ organizations:
       - "RV College of Engineering"
       - "RV University"
 
-# Short forms known to be ambiguous without full context in data
 ambiguous_acronyms:
   - "BIT"
   - "RIT"
   - "MIT"
   - "CIT"
 
-# Persisted user review decisions reused across uploads
 decisions:
   accepted: {}
   rejected_pairs: []
   never_merge: []
+`;

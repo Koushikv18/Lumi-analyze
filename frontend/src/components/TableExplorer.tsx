@@ -13,7 +13,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { exploreTable } from "@/lib/api";
+import { queryExplorer } from "@/lib/browserSession";
 import type {
   AggFunc,
   ExplorerFilter,
@@ -65,18 +65,18 @@ export function TableExplorer({ sessionId, tables, schema }: TableExplorerProps)
       setLoading(true);
       setError(null);
       try {
-        const res = await exploreTable(sessionId, {
+        const res = await queryExplorer({
           table: activeTableMeta.name,
           search: search || undefined,
           filters: filters.filter((f) => f.column && (f.op === "is_null" || f.op === "not_null" || f.value !== "")),
-          sort_by: sortBy || undefined,
-          sort_dir: sortDir,
-          group_by: groupBy || undefined,
-          agg_func: aggFunc,
-          agg_column: aggFunc !== "count" && aggCol ? aggCol : undefined,
+          sortBy: sortBy || undefined,
+          sortDir,
+          groupBy: groupBy || undefined,
+          aggFunc,
+          aggColumn: aggFunc !== "count" && aggCol ? aggCol : undefined,
           page: targetPage,
-          page_size: 25,
-          mask_pii: maskPii,
+          pageSize: 25,
+          maskPii,
         });
         setResult(res);
       } catch (err) {
