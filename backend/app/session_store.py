@@ -29,7 +29,8 @@ class SessionState:
     tables: List[TableMeta]
     created_at: float = field(default_factory=time.time)
     last_accessed: float = field(default_factory=time.time)
-    schema_override: Optional[Dict[str, Any]] = None
+    schema_override: Dict[str, Any] = field(default_factory=dict)
+    cached_schema: Optional[Dict[str, Any]] = None
 
 
 class SessionStore:

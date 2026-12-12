@@ -1,4 +1,4 @@
-import type { UploadSession } from "./types";
+import type { ColumnClass, SchemaResponse, UploadSession } from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -40,6 +40,43 @@ export function endSessionBeacon(sessionId: string): void {
     return;
   }
   fetch(url, { method: "POST", keepalive: true }).catch(() => {});
+}
+
+export async function getSchema(sessionId: string): Promise<SchemaResponse> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/schema`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function updateSchema(
+  sessionId: string,
+  payload: {
+    column_updates?: Array<{
+      table: string;
+      column: string;
+      type?: ColumnClass;
+      mask_by_default?: boolean;
+      semantic_role?: string;
+    }>;
+    rollup_overrides?: Record<string, boolean>;
+    ignored_relationships?: string[];
+    add_relationship?: {
+      from_table: string;
+      from_column: string;
+      to_table: string;
+      to_column: string;
+      type: "foreign_key" | "shared_entity";
+    };
+    reset_overrides?: boolean;
+  }
+): Promise<SchemaResponse> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/schema`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
 }
 
 export { API_BASE };

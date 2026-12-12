@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import shutil
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 from .config import MAX_UPLOAD_BYTES, UPLOAD_ROOT
 from .ingestion import ingest_file
+from .schema_detector import infer_schema_and_relationships
 from .security import (
     detect_file_type_label,
     sanitize_filename,
@@ -149,3 +152,106 @@ def end_session(session_id: str) -> dict:
 def end_session_beacon(session_id: str) -> dict:
     deleted = session_store.delete(session_id)
     return {"deleted": deleted, "session_id": session_id}
+
+
+def _get_session_or_404(session_id: str) -> SessionState:
+    state = session_store.get(session_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Session not found or expired.")
+    return state
+
+
+def get_resolved_schema(state: SessionState) -> Dict[str, Any]:
+    if state.cached_schema is None:
+        state.cached_schema = infer_schema_and_relationships(
+            state.dataframes, state.schema_override
+        )
+    return state.cached_schema
+
+
+class ColumnOverridePayload(BaseModel):
+    table: str
+    column: str
+    type: Optional[Literal["id", "date", "category", "number", "text", "personal_data"]] = None
+    mask_by_default: Optional[bool] = None
+    semantic_role: Optional[str] = None
+
+
+class CustomRelationshipPayload(BaseModel):
+    from_table: str
+    from_column: str
+    to_table: str
+    to_column: str
+    type: Literal["foreign_key", "shared_entity"] = "foreign_key"
+
+
+class SchemaUpdatePayload(BaseModel):
+    column_updates: List[ColumnOverridePayload] = Field(default_factory=list)
+    rollup_overrides: Dict[str, bool] = Field(default_factory=dict)
+    ignored_relationships: Optional[List[str]] = None
+    add_relationship: Optional[CustomRelationshipPayload] = None
+    reset_overrides: bool = False
+
+
+@app.get("/api/sessions/{session_id}/schema")
+def get_schema(session_id: str) -> dict:
+    state = _get_session_or_404(session_id)
+    return get_resolved_schema(state)
+
+
+@app.put("/api/sessions/{session_id}/schema")
+def update_schema(session_id: str, payload: SchemaUpdatePayload) -> dict:
+    state = _get_session_or_404(session_id)
+
+    if payload.reset_overrides:
+        state.schema_override = {}
+        state.cached_schema = None
+        return get_resolved_schema(state)
+
+    override = state.schema_override
+    cols_ov = override.setdefault("columns", {})
+    for upd in payload.column_updates:
+        if upd.table not in state.dataframes:
+            raise HTTPException(status_code=400, detail=f"Unknown table '{upd.table}'.")
+        if upd.column not in state.dataframes[upd.table].columns:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unknown column '{upd.column}' in table '{upd.table}'.",
+            )
+        t_ov = cols_ov.setdefault(upd.table, {})
+        entry = t_ov.setdefault(upd.column, {})
+        if upd.type is not None:
+            entry["type"] = upd.type
+        if upd.mask_by_default is not None:
+            entry["mask_by_default"] = upd.mask_by_default
+        if upd.semantic_role is not None:
+            entry["semantic_role"] = upd.semantic_role
+
+    if payload.rollup_overrides:
+        r_ov = override.setdefault("rollup_tables", {})
+        for tname, exclude_flag in payload.rollup_overrides.items():
+            if tname in state.dataframes:
+                r_ov[tname] = exclude_flag
+
+    if payload.ignored_relationships is not None:
+        override["ignored_relationships"] = list(payload.ignored_relationships)
+
+    if payload.add_relationship is not None:
+        rel = payload.add_relationship
+        for tbl, col in [(rel.from_table, rel.from_column), (rel.to_table, rel.to_column)]:
+            if tbl not in state.dataframes or col not in state.dataframes[tbl].columns:
+                raise HTTPException(status_code=400, detail=f"Invalid table/column '{tbl}.{col}'.")
+        c_rels = override.setdefault("custom_relationships", [])
+        c_rels.append(
+            {
+                "id": f"custom::{rel.from_table}.{rel.from_column}->{rel.to_table}.{rel.to_column}",
+                "type": rel.type,
+                "from_table": rel.from_table,
+                "from_column": rel.from_column,
+                "to_table": rel.to_table,
+                "to_column": rel.to_column,
+            }
+        )
+
+    state.cached_schema = None
+    return get_resolved_schema(state)
