@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { BarChart3, CalendarRange, Layers, LayoutDashboard, LogOut, Table2 } from "lucide-react";
+import { BarChart3, CalendarRange, Download, Layers, LayoutDashboard, LogOut, Table2 } from "lucide-react";
 import { EventInsightsDashboard } from "@/components/EventInsightsDashboard";
 import { OverviewDashboard } from "@/components/OverviewDashboard";
 import { SchemaInspector } from "@/components/SchemaInspector";
@@ -12,6 +12,7 @@ import {
   endSessionBeacon,
   getEventInsights,
   getOverview,
+  getPdfReportUrl,
   getSchema,
   updateSchema,
   uploadFile,
@@ -143,6 +144,15 @@ export default function HomePage() {
                   {session.total_rows.toLocaleString()} rows
                 </p>
               </div>
+              <a
+                href={getPdfReportUrl(session.session_id)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export PDF
+              </a>
               <button
                 type="button"
                 onClick={() => void handleResetSession()}

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 import shutil
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -15,6 +16,7 @@ from .analytics_overview import build_overview
 from .config import MAX_UPLOAD_BYTES, UPLOAD_ROOT
 from .explorer import AggFunc, FilterOp, query_table_explorer
 from .ingestion import ingest_file
+from .pdf_report import generate_pdf_report
 from .schema_detector import infer_schema_and_relationships
 from .security import (
     detect_file_type_label,
@@ -328,4 +330,34 @@ def explore_table(session_id: str, payload: ExplorerRequestPayload) -> dict:
         page=payload.page,
         page_size=payload.page_size,
         mask_pii=payload.mask_pii,
+    )
+
+
+@app.get("/api/sessions/{session_id}/export/pdf")
+def export_pdf_report(session_id: str) -> Response:
+    state = _get_session_or_404(session_id)
+    schema = get_resolved_schema(state)
+    overview = build_overview(
+        duck_conn=state.duck_conn,
+        dataframes=state.dataframes,
+        tables_meta=state.tables,
+        schema=schema,
+    )
+    event_insights = build_event_insights(
+        dataframes=state.dataframes,
+        tables_meta=state.tables,
+        schema=schema,
+    )
+    pdf_bytes = generate_pdf_report(
+        filename=state.filename,
+        file_format=state.file_format,
+        schema=schema,
+        overview=overview,
+        event_insights=event_insights,
+    )
+    safe_stem = Path(state.filename).stem or "lumi_report"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{safe_stem}_report.pdf"'},
     )

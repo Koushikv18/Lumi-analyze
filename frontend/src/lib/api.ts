@@ -126,4 +126,8 @@ export async function exploreTable(
   return res.json();
 }
 
+export function getPdfReportUrl(sessionId: string): string {
+  return `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/export/pdf`;
+}
+
 export { API_BASE };
