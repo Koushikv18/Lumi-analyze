@@ -5,6 +5,9 @@ backend/uploads/
 tmp_uploads/
 *.sqlite
 *.db
+*.xlsx
+*.xls
+*.csv
 
 # Python
 .venv/
