@@ -56,7 +56,7 @@ export function AuditPanel({ file }: { file: File }) {
     <section className="mb-6 space-y-4">
       <h2 className="text-lg font-semibold">Sheet audit</h2>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[["Registrations", t.registrations], ["Teams", t.teams], ["People", t.people], ["Unique people", t.uniquePeople]].map(([label, n]) => (
+        {[["Entries (team or solo)", t.registrations], ["Teams", t.teams], ["People", t.people], ["Unique people", t.uniquePeople]].map(([label, n]) => (
           <div key={label} className="rounded-lg border p-3">
             <div className="text-3xl font-bold">{n}</div>
             <div className="text-sm opacity-70">{label}</div>
@@ -88,7 +88,7 @@ export function AuditPanel({ file }: { file: File }) {
       <button className="rounded border px-3 py-2" onClick={download}>Download cleaned .xlsx</button>
       <h3 className="font-semibold">College × event (people)</h3>
       <Table head={["College", ...x.events.map((e) => e.event)]} rows={x.colleges.slice(0, 10).map((c) => [c.college,
-        ...x.events.map((e) => result.entries.filter((r) => r.college === c.college && r.event === e.event).reduce((n, r) => n + r.keys.length, 0))])} />
+        ...x.events.map((e) => result.entries.filter((r) => r.event === e.event).reduce((n, r) => n + r.colleges.filter((k) => k === c.college).length, 0))])} />
       <p>Data quality: {q.invalidEmails} invalid emails, {q.invalidPhones} invalid phones, {q.missingCollege} missing colleges, {q.duplicateRows} duplicate rows.</p>
       {Object.entries(breakdowns(clean.sheets, result.sheets.map((z) => z.headerRow))).map(([title, counts]) => (
         <div key={title}>

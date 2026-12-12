@@ -1,4 +1,4 @@
-type Entry = { event: string; college: string; keys: string[] };
+type Entry = { event: string; college: string; keys: string[]; colleges: string[] };
 const level = (n: number) => (n >= 100 ? "High" : n >= 30 ? "Medium" : "Low");
 
 export function insights(entries: Entry[]) {
@@ -10,9 +10,9 @@ export function insights(entries: Entry[]) {
     return { event, people, teams: rows.filter((e) => e.keys.length > 1).length,
       size: +(people / rows.length).toFixed(1), share: Math.round((100 * people) / total) };
   }).sort((a, b) => b.people - a.people);
-  const colleges = [...new Set(entries.map((e) => e.college).filter(Boolean))].map((college) => {
-    const rows = entries.filter((e) => e.college === college);
-    return { college, people: rows.reduce((n, e) => n + e.keys.length, 0), events: new Set(rows.map((e) => e.event)).size };
+  const colleges = [...new Set(entries.flatMap((e) => e.colleges).filter(Boolean))].map((college) => {
+    const rows = entries.filter((e) => e.colleges.includes(college));
+    return { college, people: rows.reduce((n, e) => n + e.colleges.filter((c) => c === college).length, 0), events: new Set(rows.map((e) => e.event)).size };
   }).sort((a, b) => b.people - a.people);
   const joined = new Map<string, Set<string>>();
   entries.forEach((e) => e.keys.forEach((k) => joined.set(k, (joined.get(k) ?? new Set<string>()).add(e.event))));

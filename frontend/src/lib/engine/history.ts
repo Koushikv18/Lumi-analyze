@@ -5,7 +5,7 @@ export function compare(events: { name: string; sheets: Sheet[] }[]) {
   const colleges = new Set<string>(), people = new Set<string>();
   return events.map(({ name, sheets }) => {
     const { entries, totals } = auditWorkbook(sheets);
-    const c = new Set(entries.map((e) => e.college).filter(Boolean));
+    const c = new Set(entries.flatMap((e) => e.colleges).filter(Boolean));
     const p = new Set(entries.flatMap((e) => e.keys));
     const row = { name, registrations: totals.registrations,
       returningColleges: [...c].filter((x) => colleges.has(x)).length,

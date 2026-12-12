@@ -8,7 +8,7 @@ const EMPTY = /^(na|n\/a|nil|none|-+)?$/i;
 
 export function auditWorkbook(sheets: Sheet[]) {
   const unique = new Set<string>();
-  const entries: { event: string; college: string; keys: string[] }[] = [];
+  const entries: { event: string; college: string; keys: string[]; colleges: string[] }[] = [];
   const report = sheets.map(({ name, rows }) => {
     const h = rows.slice(0, 15).findIndex((r) => r.filter((c) => isPersonHeader(text(c))).length > 0 && r.filter(text).length > 1);
     const out = { sheet: name, rowsRead: rows.length, headerRow: h < 0 ? null : h + 1, header: [] as string[],
@@ -55,9 +55,10 @@ export function auditWorkbook(sheets: Sheet[]) {
       if (idCol >= 0 && !cells[idCol] && current) {
         if (current.keys.length === 1) out.teams++;
         current.keys.push(...keys);
+        current.colleges.push(...keys.map(() => where.toUpperCase()));
         return;
       }
-      current = { event: (event >= 0 && cells[event]) || name, college: where.toUpperCase(), keys };
+      current = { event: (event >= 0 && cells[event]) || name, college: where.toUpperCase(), keys, colleges: keys.map(() => where.toUpperCase()) };
       entries.push(current);
       out.registrations++;
       if (keys.length > 1 || (team >= 0 && cells[team])) out.teams++;
