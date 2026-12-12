@@ -19,6 +19,22 @@ from .security import open_sqlite_readonly, quote_identifier
 SUMMARY_TOKEN_RE = re.compile(r"^[A-Za-z0-9 _.\-()]+(=|:)\s*[\d.,]+")
 EMAIL_LIKE_RE = re.compile(r"@")
 LONG_DIGITS_RE = re.compile(r"\d{7,}")
+PHONE_OR_ID_TOKENS = {
+    "phone",
+    "mobile",
+    "contact",
+    "tel",
+    "whatsapp",
+    "usn",
+    "id",
+    "roll",
+    "reg",
+    "sku",
+    "code",
+    "zip",
+    "postal",
+    "pin",
+}
 
 
 @dataclass
@@ -142,7 +158,7 @@ def _detect_excel_header_row(rows: List[List[Any]]) -> tuple[Optional[int], int,
 
 
 def _clean_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    """Drop completely blank rows and columns, normalize mixed numeric-ID floats."""
+    """Drop completely blank rows and columns, and normalize numeric phone/ID floats to strings."""
     initial_rows = len(df)
     # Replace whitespace-only strings with NA
     df = df.replace(r"^\s*$", pd.NA, regex=True)
@@ -150,24 +166,48 @@ def _clean_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     blank_removed = initial_rows - len(df)
     df = df.dropna(axis=1, how="all")
 
-    # Clean mixed object columns where Excel stored integer phones/IDs as float (e.g. 9876543210.0)
-    for col in df.columns:
-        if df[col].dtype == object:
-            def _fix_cell(v: Any) -> Any:
-                if v is None or (isinstance(v, float) and pd.isna(v)):
-                    return None
-                if isinstance(v, float) and v.is_integer():
-                    return str(int(v))
-                if isinstance(v, int):
-                    return str(v)
-                return v
+    def _to_clean_int_str(v: Any) -> Any:
+        if v is None or (isinstance(v, float) and pd.isna(v)) or v is pd.NA:
+            return None
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, float):
+            if v.is_integer():
+                return str(int(v))
+            return str(v)
+        if isinstance(v, int):
+            return str(v)
+        s = str(v).strip()
+        if s.endswith(".0") and s[:-2].lstrip("-").isdigit():
+            return s[:-2]
+        return v
 
-            # Only convert ints to strings if column actually has strings too (mixed type)
-            non_null = df[col].dropna()
-            has_str = any(isinstance(v, str) for v in non_null.iloc[:200])
-            has_num = any(isinstance(v, (int, float)) for v in non_null.iloc[:200])
-            if has_str and has_num:
-                df[col] = df[col].map(_fix_cell)
+    for col in df.columns:
+        non_null = df[col].dropna()
+        if non_null.empty:
+            continue
+
+        col_tokens = {t for t in re.split(r"[^a-z0-9]+", str(col).lower()) if t}
+        has_phone_or_id_header = bool(col_tokens & PHONE_OR_ID_TOKENS) or str(col).lower().endswith("_id")
+
+        if pd.api.types.is_numeric_dtype(df[col]) and not pd.api.types.is_bool_dtype(df[col]):
+            sample_vals = [float(x) for x in non_null.iloc[:250]]
+            all_whole = all(x.is_integer() for x in sample_vals)
+            long_digit_ratio = sum(1 for x in sample_vals if abs(x) >= 1_000_000) / len(sample_vals)
+            if all_whole and (has_phone_or_id_header or long_digit_ratio >= 0.6):
+                df[col] = df[col].map(_to_clean_int_str).astype(object)
+            continue
+
+        if df[col].dtype == object or pd.api.types.is_string_dtype(df[col]):
+            sample_list = non_null.iloc[:250].tolist()
+            has_str = any(isinstance(v, str) for v in sample_list)
+            has_num = any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in sample_list)
+            has_dot_zero = any(
+                isinstance(v, str) and v.strip().endswith(".0") and v.strip()[:-2].lstrip("-").isdigit()
+                for v in sample_list
+            )
+            if (has_str and has_num) or (has_phone_or_id_header and (has_num or has_dot_zero)):
+                df[col] = df[col].map(_to_clean_int_str).astype(object)
     return df, blank_removed
 
 

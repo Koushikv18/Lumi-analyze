@@ -119,3 +119,29 @@ def test_reject_bad_files():
         r5 = client.post("/api/upload", files={"file": ("fake.db", b"not-sqlite", "application/octet-stream")})
         assert r5.status_code == 400
         assert "Invalid SQLite" in r5.json()["detail"]
+
+
+def test_numeric_phone_and_id_with_blanks_strips_dot_zero():
+    csv_bytes = (
+        "reg_id,phone,amount\n"
+        "1001,9876543210,150.5\n"
+        "1002,,200.0\n"
+        ",9123456789,300.25\n"
+    ).encode("utf-8")
+
+    with TestClient(app) as client:
+        up = client.post("/api/upload", files={"file": ("phones.csv", io.BytesIO(csv_bytes), "text/csv")})
+        assert up.status_code == 200
+        sid = up.json()["session_id"]
+
+        exp = client.post(
+            f"/api/sessions/{sid}/explore",
+            json={"table": "phones", "mask_pii": False},
+        ).json()
+        phones = [r["phone"] for r in exp["rows"]]
+        reg_ids = [r["reg_id"] for r in exp["rows"]]
+        assert phones == ["9876543210", None, "9123456789"]
+        assert reg_ids == ["1001", "1002", None]
+        for v in phones + reg_ids:
+            if v is not None:
+                assert ".0" not in str(v)
