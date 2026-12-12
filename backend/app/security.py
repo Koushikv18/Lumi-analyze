@@ -15,6 +15,7 @@ SQLITE_MAGIC = b"SQLite format 3\x00"
 ZIP_MAGIC = b"PK\x03\x04"
 
 EMAIL_RE = re.compile(r"^([^@\s]{1,2})([^@\s]*)(@[^@\s]+\.[^@\s]+)$")
+USN_VALUE_RE = re.compile(r"^[0-9][A-Za-z]{2}\d{2}[A-Za-z]{2,3}\d{2,4}$")
 
 
 def sanitize_filename(filename: str | None) -> str:
@@ -131,8 +132,32 @@ def mask_phone(value: str) -> str:
     return f"{'*' * max(4, len(digits) - 4)}{digits[-4:]}"
 
 
+def mask_name(value: str) -> str:
+    """Mask a person's name while preserving short initial hints."""
+    parts = [p for p in str(value).strip().split() if p]
+    if not parts:
+        return "***"
+    masked = []
+    for p in parts:
+        if len(p) == 1:
+            masked.append("*")
+        elif len(p) == 2:
+            masked.append(f"{p[0]}*")
+        else:
+            masked.append(f"{p[:2]}***")
+    return " ".join(masked)
+
+
+def mask_student_id(value: str) -> str:
+    """Mask a student ID / USN, keeping only brief prefix/suffix characters."""
+    s = re.sub(r"\s+", "", str(value).strip())
+    if len(s) <= 4:
+        return "***"
+    return f"{s[:2]}***{s[-2:]}"
+
+
 def mask_personal_value(value: object, column_hint: str = "") -> object:
-    """Mask emails and phone numbers (and optionally sensitive personal strings)."""
+    """Mask emails, phone numbers, names, and student IDs."""
     if value is None:
         return None
     s = str(value).strip()
@@ -141,11 +166,15 @@ def mask_personal_value(value: object, column_hint: str = "") -> object:
     if "@" in s and EMAIL_RE.match(s):
         return mask_email(s)
     hint = column_hint.lower()
+    if USN_VALUE_RE.match(s) or any(k in hint for k in ("usn", "student_id", "roll")):
+        return mask_student_id(s)
     digits = re.sub(r"[\s\-\+\(\).]", "", s)
     if re.fullmatch(r"\d{7,15}", digits) and (
         "phone" in hint or "mobile" in hint or "contact" in hint or "tel" in hint or len(digits) >= 9
     ):
         return mask_phone(s)
+    if any(k in hint for k in ("participant", "lead", "attendee", "full_name", "first_name", "last_name")):
+        return mask_name(s)
     return value
 
 

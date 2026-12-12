@@ -120,3 +120,29 @@ def test_explorer_blocks_minmax_on_masked_or_personal_columns():
         )
         assert unmasked_ok.status_code == 200
         assert unmasked_ok.json()["rows"][0] == {"dept": "Eng", "min_email": "alice@acme.com"}
+
+
+def test_explorer_masks_names_and_usn_by_default():
+    csv_data = (
+        "Team_ID,Name,USN,Email,Phone\n"
+        "T001,Prajwal Gowda,1RN24CS198,prajwal@uni.edu,9876543210\n"
+    ).encode("utf-8")
+
+    with TestClient(app) as client:
+        up = client.post("/api/upload", files={"file": ("roster.csv", io.BytesIO(csv_data), "text/csv")})
+        assert up.status_code == 200
+        sid = up.json()["session_id"]
+
+        sch = client.get(f"/api/sessions/{sid}/schema").json()
+        cols = {c["column"]: c for c in sch["tables"]["roster"]}
+        assert cols["Name"]["mask_by_default"] is True
+        assert cols["USN"]["mask_by_default"] is True
+
+        exp = client.post(f"/api/sessions/{sid}/explore", json={"table": "roster"}).json()
+        row = exp["rows"][0]
+        assert row["Name"] != "Prajwal Gowda"
+        assert "***" in row["Name"]
+        assert row["USN"] != "1RN24CS198"
+        assert "***" in row["USN"]
+        assert row["Email"] == "pr***@uni.edu"
+        assert row["Phone"].endswith("3210") and "*" in row["Phone"]

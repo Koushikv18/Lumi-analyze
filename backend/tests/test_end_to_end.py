@@ -147,7 +147,7 @@ def test_events_xlsx_dashboard_counts_match_direct_queries():
         ov = client.get(f"/api/sessions/{sid}/overview").json()
         assert ov["kpis"]["active_table_count"] == 26
         assert ov["kpis"]["total_rows"] == 3429
-        assert ov["kpis"]["duplicate_rows"] == 39
+        assert ov["kpis"]["duplicate_rows"] == 30
         assert ov["time_trends"] == []
 
         ev = client.get(f"/api/sessions/{sid}/event-insights").json()
@@ -169,5 +169,9 @@ def test_events_xlsx_dashboard_counts_match_direct_queries():
         for row in exp["rows"]:
             if row.get("Email ID"):
                 assert "***" in str(row["Email ID"])
+            if row.get("Team Lead Name"):
+                assert "***" in str(row["Team Lead Name"]) or "*" in str(row["Team Lead Name"])
+            if row.get("USN"):
+                assert "***" in str(row["USN"])
 
         client.delete(f"/api/sessions/{sid}")

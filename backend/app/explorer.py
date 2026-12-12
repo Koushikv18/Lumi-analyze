@@ -11,7 +11,7 @@ import pandas as pd
 from fastapi import HTTPException
 
 from .ingestion import TableMeta
-from .security import mask_email, mask_personal_value, mask_phone, quote_identifier
+from .security import mask_email, mask_name, mask_personal_value, mask_phone, mask_student_id, quote_identifier
 
 FilterOp = Literal["contains", "eq", "neq", "gt", "lt", "gte", "lte", "is_null", "not_null"]
 AggFunc = Literal["count", "sum", "avg", "min", "max"]
@@ -37,12 +37,16 @@ def _apply_mask(val: Any, col_meta: Optional[Dict[str, Any]], col_name: str) -> 
         return None
     if col_meta:
         subtype = col_meta.get("pii_subtype")
+        role = col_meta.get("semantic_role")
         if col_meta.get("mask_by_default"):
             if subtype == "email":
                 return mask_email(str(val))
             if subtype == "phone":
                 return mask_phone(str(val))
-            # Custom masked column
+            if subtype == "name":
+                return mask_name(str(val))
+            if role == "student_id":
+                return mask_student_id(str(val))
             s = str(val)
             return f"{s[:2]}***" if len(s) > 2 else "***"
     return mask_personal_value(val, col_name)

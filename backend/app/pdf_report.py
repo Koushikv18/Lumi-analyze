@@ -8,17 +8,19 @@ from typing import Any, Dict, List
 
 from fpdf import FPDF
 
-from .security import mask_email, mask_personal_value, mask_phone
+from .security import mask_email, mask_name, mask_personal_value, mask_phone, mask_student_id
 
 EMAIL_ANY_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 PHONE_ANY_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\s\-]{8,14}\d)(?!\d)")
+USN_ANY_RE = re.compile(r"\b[0-9][A-Za-z]{2}\d{2}[A-Za-z]{2,3}\d{2,4}\b")
 
 
 def _scrub_pii_and_unicode(text: Any) -> str:
-    """Mask any email/phone substrings and normalize text for built-in PDF fonts."""
+    """Mask any email, phone, or student ID/USN substrings and normalize text for built-in PDF fonts."""
     s = str(text) if text is not None else ""
     s = EMAIL_ANY_RE.sub(lambda m: mask_email(m.group(0)), s)
     s = PHONE_ANY_RE.sub(lambda m: mask_phone(m.group(0)), s)
+    s = USN_ANY_RE.sub(lambda m: mask_student_id(m.group(0)), s)
     replacements = {
         "\u2014": "-",
         "\u2013": "-",
@@ -97,7 +99,7 @@ def generate_pdf_report(
     pdf.cell(
         0,
         6,
-        f"Format: {file_format} | Generated: {generated_at} | Emails & Phones Masked by Default",
+        f"Format: {file_format} | Generated: {generated_at} | Names, Emails, Phones & Student IDs Masked",
         new_x="LMARGIN",
         new_y="NEXT",
     )
@@ -168,11 +170,28 @@ def generate_pdf_report(
 
     if overview.get("top_categories"):
         _section_title(pdf, "4. Top Categories")
+        # Build set of column names that are marked mask_by_default or personal_data
+        masked_col_names = {
+            c["column"].lower(): c
+            for cols in schema.get("tables", {}).values()
+            for c in cols
+            if c.get("mask_by_default") or c.get("type") == "personal_data"
+        }
         for cat in overview["top_categories"][:5]:
-            top_str = ", ".join(
-                f"{mask_personal_value(v['label'], cat['column'])} ({v['count']})"
-                for v in cat["values"][:5]
-            )
+            col_meta = masked_col_names.get(cat["column"].lower())
+            if col_meta:
+                if col_meta.get("pii_subtype") == "name":
+                    vals_str = [f"{mask_name(v['label'])} ({v['count']})" for v in cat["values"][:5]]
+                elif col_meta.get("semantic_role") == "student_id":
+                    vals_str = [f"{mask_student_id(v['label'])} ({v['count']})" for v in cat["values"][:5]]
+                else:
+                    vals_str = [f"{mask_personal_value(v['label'], cat['column'])} ({v['count']})" for v in cat["values"][:5]]
+                top_str = ", ".join(vals_str)
+            else:
+                top_str = ", ".join(
+                    f"{mask_personal_value(v['label'], cat['column'])} ({v['count']})"
+                    for v in cat["values"][:5]
+                )
             _kv_line(pdf, f"{cat['column']}:", top_str)
 
     # 4. Event Insights (when supported)

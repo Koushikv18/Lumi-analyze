@@ -14,6 +14,7 @@ PiiSubtype = Optional[Literal["email", "phone", "name", "other"]]
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CODE_ID_RE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9][A-Za-z0-9_\-]{2,28}$")
+USN_PATTERN_RE = re.compile(r"^[0-9][A-Za-z]{2}\d{2}[A-Za-z]{2,3}\d{2,4}$")
 DATE_SEPARATOR_RE = re.compile(r"[-/:T]|[A-Za-z]{3,}")
 
 CATEGORY_HEADER_TOKENS = {
@@ -214,8 +215,12 @@ def _infer_semantic_role(col_name: str, col_class: ColumnClass, pii_subtype: Pii
         return "phone"
     if pii_subtype == "name":
         return "person_name"
-    if "usn" in tokens or "roll" in tokens or "student" in tokens and col_class == "id":
+    if "usn" in tokens or "roll" in tokens or ("student" in tokens and col_class == "id"):
         return "student_id"
+    if col_class == "id" and samples:
+        usn_hits = sum(1 for v in samples if isinstance(v, str) and USN_PATTERN_RE.match(v.strip()))
+        if (usn_hits / len(samples)) >= 0.55:
+            return "student_id"
     if any(k in low for k in ("college", "institution", "university", "school")):
         return "college"
     if any(k in low for k in ("department", "dept", "branch", "faculty")):
@@ -335,7 +340,7 @@ def classify_column(series: pd.Series, col_name: str, row_count: int) -> Dict[st
         "missing_count": missing_count,
         "missing_pct": round((missing_count / row_count) * 100, 1) if row_count else 0.0,
         "unique_count": unique_count,
-        "mask_by_default": pii_subtype in {"email", "phone"},
+        "mask_by_default": pii_subtype in {"email", "phone", "name", "other"} or semantic_role == "student_id",
     }
 
 
