@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import * as XLSX from "xlsx";
+import { insights } from "@/lib/engine/insights";
 import { auditWorkbook } from "@/lib/engine/audit";
 
 export function AuditPanel({ file }: { file: File }) {
@@ -24,6 +25,7 @@ export function AuditPanel({ file }: { file: File }) {
   if (error) return <p role="alert">Audit failed: {error}</p>;
   if (!result) return <p>Auditing sheets…</p>;
   const t = result.totals;
+  const x = insights(result.entries);
   return (
     <section className="mb-6 space-y-4">
       <h2 className="text-lg font-semibold">Sheet audit</h2>
@@ -44,6 +46,28 @@ export function AuditPanel({ file }: { file: File }) {
           </ul>
         </details>
       ))}
+      <h2 className="text-lg font-semibold">Events</h2>
+      <Table head={["Event", "People", "Teams", "Avg size", "Share"]} rows={x.events.map((e) => [e.event, e.people, e.teams, e.size, `${e.share}%`])} />
+      <h2 className="text-lg font-semibold">Colleges</h2>
+      <Table head={["College", "People", "Events"]} rows={x.colleges.slice(0, 10).map((c) => [c.college, c.people, c.events])} />
+      <p>{x.repeat} people joined more than one event.</p>
+      <h2 className="text-lg font-semibold">Action plan (ideas to test, not proven causes)</h2>
+      <ol className="list-decimal space-y-2 pl-5">
+        {x.actions.map((a) => (
+          <li key={a.finding}><b>{a.finding}</b> {a.action} Measure: {a.measure} Confidence: {a.confidence}.</li>
+        ))}
+      </ol>
     </section>
+  );
+}
+
+function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead><tr>{head.map((h) => <th key={h} className="border-b p-2">{h}</th>)}</tr></thead>
+        <tbody>{rows.map((r) => <tr key={String(r[0])}>{r.map((c, i) => <td key={i} className="border-b p-2">{c}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
   );
 }
