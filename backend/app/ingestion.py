@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import csv
 import datetime
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from zipfile import BadZipFile
 
 import duckdb
@@ -36,7 +37,50 @@ PHONE_OR_ID_TOKENS = {
     "zip",
     "postal",
     "pin",
+    "isbn",
+    "ean",
+    "upc",
+    "gtin",
+    "asin",
+    "issn",
+    "order",
+    "invoice",
+    "tracking",
+    "barcode",
+    "serial",
 }
+
+MEASURE_HEADER_TOKENS = {
+    "population",
+    "count",
+    "views",
+    "salary",
+    "revenue",
+    "budget",
+    "amount",
+    "price",
+    "total",
+    "sales",
+    "score",
+    "qty",
+    "quantity",
+    "balance",
+}
+
+DECIMAL_COMMA_RE = re.compile(r"^-?\d{1,3}(?:\.\d{3})*,\d{1,4}$|^-?\d+,\d{1,4}$")
+THOUSANDS_DOT_RE = re.compile(r"^-?\d{1,3}(?:\.\d{3})+,\d{1,4}$")
+DECIMAL_DOT_RE = re.compile(r"^-?\d{1,3}(?:,\d{3})*\.\d{1,4}$|^-?\d+\.\d{1,4}$")
+DATE_NUM_PARTS_RE = re.compile(r"^(\d{1,2})([./\-])(\d{1,2})\2(\d{2,4})(?:\s.*)?$")
+
+
+@dataclass
+class CsvOptions:
+    delimiter: str = ","
+    encoding: str = "utf-8"
+    decimal: str = "."
+    thousands: Optional[str] = None
+    dayfirst: bool = False
+    has_header: bool = True
 
 
 @dataclass
@@ -49,6 +93,9 @@ class TableMeta:
     blank_rows_removed: int = 0
     header_row_index: Optional[int] = None  # 1-based Excel row if applicable
     banner_summary: List[str] = field(default_factory=list)
+    object_type: Literal["table", "view"] = "table"
+    primary_keys: List[str] = field(default_factory=list)
+    dayfirst: bool = False
 
 
 def _make_unique_headers(raw_headers: List[Any]) -> List[str]:
@@ -273,13 +320,16 @@ def _clean_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
             continue
 
         col_tokens = {t for t in re.split(r"[^a-z0-9]+", str(col).lower()) if t}
-        has_phone_or_id_header = bool(col_tokens & PHONE_OR_ID_TOKENS) or str(col).lower().endswith("_id")
+        is_measure_header = bool(col_tokens & MEASURE_HEADER_TOKENS)
+        has_phone_or_id_header = (
+            bool(col_tokens & PHONE_OR_ID_TOKENS) or str(col).lower().endswith("_id")
+        ) and not is_measure_header
 
         if pd.api.types.is_numeric_dtype(df[col]) and not pd.api.types.is_bool_dtype(df[col]):
             sample_vals = [float(x) for x in non_null.iloc[:250]]
             all_whole = all(x.is_integer() for x in sample_vals)
             long_digit_ratio = sum(1 for x in sample_vals if abs(x) >= 1_000_000) / len(sample_vals)
-            if all_whole and (has_phone_or_id_header or long_digit_ratio >= 0.6):
+            if all_whole and not is_measure_header and (has_phone_or_id_header or long_digit_ratio >= 0.6):
                 df[col] = df[col].map(_to_clean_int_str).astype(object)
             continue
 
@@ -328,12 +378,132 @@ def _register_duckdb_tables(
     return sql_names
 
 
-def load_csv(file_path: Path, original_name: str) -> tuple[Dict[str, pd.DataFrame], List[TableMeta]]:
+def detect_csv_options(file_path: Path) -> CsvOptions:
+    """Detect CSV encoding, delimiter, decimal separator, thousands separator, and day-first dates."""
+    raw = file_path.read_bytes()[:65536]
+    encoding = "utf-8"
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        encoding = "utf-16"
+    elif raw.startswith(b"\xef\xbb\xbf"):
+        encoding = "utf-8-sig"
+    else:
+        for enc in ("utf-8", "cp1252", "latin-1"):
+            try:
+                raw.decode(enc)
+                encoding = enc
+                break
+            except UnicodeDecodeError:
+                continue
+
+    try:
+        text = raw.decode(encoding, errors="replace")
+    except Exception:
+        encoding = "latin-1"
+        text = raw.decode(encoding, errors="replace")
+
+    lines = [ln for ln in text.splitlines() if ln.strip()][:25]
+    best_delim = ","
+    best_score = -1.0
+    for delim in (",", ";", "\t", "|"):
+        try:
+            rows = list(csv.reader(lines, delimiter=delim))
+        except csv.Error:
+            continue
+        widths = [len(r) for r in rows if r]
+        if not widths:
+            continue
+        modal_w = max(set(widths), key=widths.count)
+        if modal_w < 2:
+            continue
+        consistent = sum(1 for w in widths if w == modal_w) / len(widths)
+        score = consistent * 10.0 + min(modal_w, 20) * 0.4
+        if score > best_score:
+            best_score = score
+            best_delim = delim
+
+    # Sample cells with detected delimiter to infer decimal comma & day-first dates
+    try:
+        parsed_rows = list(csv.reader(lines, delimiter=best_delim))
+    except csv.Error:
+        parsed_rows = []
+    data_rows = parsed_rows[1:] if len(parsed_rows) > 1 else parsed_rows
+
+    comma_hits = 0
+    thousands_dot_hits = 0
+    dot_hits = 0
+    dayfirst_votes = 0
+    monthfirst_votes = 0
+    dot_date_hits = 0
+
+    for row in data_rows:
+        for cell in row:
+            s = cell.strip()
+            if not s:
+                continue
+            if best_delim != "," and DECIMAL_COMMA_RE.match(s):
+                comma_hits += 1
+                if THOUSANDS_DOT_RE.match(s):
+                    thousands_dot_hits += 1
+            elif DECIMAL_DOT_RE.match(s):
+                dot_hits += 1
+
+            m = DATE_NUM_PARTS_RE.match(s)
+            if m:
+                p1, sep, p2 = int(m.group(1)), m.group(2), int(m.group(3))
+                if p1 > 12 and p2 <= 12:
+                    dayfirst_votes += 1
+                elif p2 > 12 and p1 <= 12:
+                    monthfirst_votes += 1
+                if sep == ".":
+                    dot_date_hits += 1
+
+    if best_delim != "," and comma_hits > dot_hits and comma_hits >= 1:
+        decimal = ","
+        thousands = "." if thousands_dot_hits >= 1 else None
+    else:
+        decimal = "."
+        thousands = None
+
+    if dayfirst_votes > monthfirst_votes:
+        dayfirst = True
+    elif monthfirst_votes > dayfirst_votes:
+        dayfirst = False
+    else:
+        dayfirst = dot_date_hits > 0
+
+    return CsvOptions(
+        delimiter=best_delim,
+        encoding=encoding,
+        decimal=decimal,
+        thousands=thousands,
+        dayfirst=dayfirst,
+        has_header=True,
+    )
+
+
+def load_csv(
+    file_path: Path, original_name: str, options: Optional[CsvOptions] = None
+) -> tuple[Dict[str, pd.DataFrame], List[TableMeta], CsvOptions]:
+    opts = options or detect_csv_options(file_path)
     last_error: Optional[Exception] = None
     df: Optional[pd.DataFrame] = None
-    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
+    encodings_to_try = [opts.encoding] + [
+        e for e in ("utf-8-sig", "utf-8", "cp1252", "latin-1") if e != opts.encoding
+    ]
+    for encoding in encodings_to_try:
         try:
-            df = pd.read_csv(file_path, encoding=encoding, keep_default_na=True, skip_blank_lines=False)
+            read_kwargs: Dict[str, Any] = {
+                "sep": opts.delimiter,
+                "encoding": encoding,
+                "decimal": opts.decimal,
+                "keep_default_na": True,
+                "skip_blank_lines": False,
+                "header": 0 if opts.has_header else None,
+            }
+            if opts.thousands:
+                read_kwargs["thousands"] = opts.thousands
+            df = pd.read_csv(file_path, **read_kwargs)
+            opts.encoding = encoding
             break
         except UnicodeDecodeError as exc:
             last_error = exc
@@ -346,6 +516,9 @@ def load_csv(file_path: Path, original_name: str) -> tuple[Dict[str, pd.DataFram
 
     if df is None:
         raise HTTPException(status_code=400, detail=f"Unable to decode CSV text: {last_error}")
+
+    if not opts.has_header:
+        df.columns = [f"Column {i + 1}" for i in range(len(df.columns))]
 
     df = _forward_fill_team_ids(df)
     df, blank_removed = _clean_dataframe(df)
@@ -361,9 +534,10 @@ def load_csv(file_path: Path, original_name: str) -> tuple[Dict[str, pd.DataFram
         column_count=len(df.columns),
         columns=list(df.columns),
         blank_rows_removed=blank_removed,
-        header_row_index=1,
+        header_row_index=1 if opts.has_header else None,
+        dayfirst=opts.dayfirst,
     )
-    return {table_name: df}, [meta]
+    return {table_name: df}, [meta], opts
 
 
 def load_xlsx(file_path: Path) -> tuple[Dict[str, pd.DataFrame], List[TableMeta]]:
@@ -454,59 +628,105 @@ def load_xlsx(file_path: Path) -> tuple[Dict[str, pd.DataFrame], List[TableMeta]
     return dfs, metas
 
 
-def load_sqlite(file_path: Path) -> tuple[Dict[str, pd.DataFrame], List[TableMeta]]:
+def load_sqlite(
+    file_path: Path,
+) -> tuple[Dict[str, pd.DataFrame], List[TableMeta], List[Dict[str, str]]]:
     conn = open_sqlite_readonly(file_path)
     dfs: Dict[str, pd.DataFrame] = {}
     metas: List[TableMeta] = []
+    declared_fks: List[Dict[str, str]] = []
+    pks_by_table: Dict[str, List[str]] = {}
     try:
         cur = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            "SELECT name, type FROM sqlite_master "
+            "WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' "
+            "ORDER BY CASE WHEN type='table' THEN 0 ELSE 1 END, name"
         )
-        table_names = [row[0] for row in cur.fetchall()]
-        if not table_names:
+        objects = [(row[0], row[1]) for row in cur.fetchall()]
+        if not objects:
             raise HTTPException(
                 status_code=400,
-                detail="SQLite database contains no user tables.",
+                detail="SQLite database contains no user tables or views.",
             )
 
-        for tname in table_names:
+        # Pass 1: Read declared primary keys for tables & views
+        for obj_name, obj_type in objects:
+            pk_rows = conn.execute(f"PRAGMA table_info({quote_identifier(obj_name)})").fetchall()
+            pk_cols = [
+                r[1]
+                for r in sorted((r for r in pk_rows if r[5] and r[5] > 0), key=lambda r: r[5])
+            ]
+            pks_by_table[obj_name] = pk_cols
+
+        # Pass 2: Load rows and read declared foreign keys for tables
+        for obj_name, obj_type in objects:
             try:
-                df = pd.read_sql_query(f"SELECT * FROM {quote_identifier(tname)}", conn)
+                df = pd.read_sql_query(f"SELECT * FROM {quote_identifier(obj_name)}", conn)
             except Exception as exc:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Failed to read SQLite table '{tname}': {exc}",
+                    detail=f"Failed to read SQLite {obj_type} '{obj_name}': {exc}",
                 ) from exc
             df, blank_removed = _clean_dataframe(df)
             df.columns = _make_unique_headers(list(df.columns))
-            dfs[tname] = df
+            dfs[obj_name] = df
             metas.append(
                 TableMeta(
-                    name=tname,
+                    name=obj_name,
                     sql_name="",
                     row_count=len(df),
                     column_count=len(df.columns),
                     columns=list(df.columns),
                     blank_rows_removed=blank_removed,
                     header_row_index=None,
+                    object_type="view" if obj_type == "view" else "table",
+                    primary_keys=pks_by_table.get(obj_name, []),
                 )
             )
+            if obj_type == "table":
+                fk_rows = conn.execute(f"PRAGMA foreign_key_list({quote_identifier(obj_name)})").fetchall()
+                for fk in fk_rows:
+                    target_table = fk[2]
+                    from_col = fk[3]
+                    to_col = fk[4]
+                    if not to_col and target_table in pks_by_table and pks_by_table[target_table]:
+                        to_col = pks_by_table[target_table][0]
+                    if target_table and from_col and to_col:
+                        declared_fks.append(
+                            {
+                                "from_table": obj_name,
+                                "from_column": from_col,
+                                "to_table": target_table,
+                                "to_column": to_col,
+                            }
+                        )
     finally:
         conn.close()
 
-    return dfs, metas
+    return dfs, metas, declared_fks
 
 
 def ingest_file(
-    file_path: Path, ext: str, original_name: str
-) -> tuple[duckdb.DuckDBPyConnection, Dict[str, pd.DataFrame], List[TableMeta]]:
+    file_path: Path,
+    ext: str,
+    original_name: str,
+    csv_options: Optional[CsvOptions] = None,
+) -> tuple[
+    duckdb.DuckDBPyConnection,
+    Dict[str, pd.DataFrame],
+    List[TableMeta],
+    List[Dict[str, str]],
+    Optional[CsvOptions],
+]:
     """Ingest CSV, XLSX, or SQLite into a fresh local DuckDB connection."""
+    declared_fks: List[Dict[str, str]] = []
+    used_csv_opts: Optional[CsvOptions] = None
     if ext == ".csv":
-        dfs, metas = load_csv(file_path, original_name)
+        dfs, metas, used_csv_opts = load_csv(file_path, original_name, options=csv_options)
     elif ext == ".xlsx":
         dfs, metas = load_xlsx(file_path)
     elif ext in {".sqlite", ".db", ".sqlite3"}:
-        dfs, metas = load_sqlite(file_path)
+        dfs, metas, declared_fks = load_sqlite(file_path)
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported extension: {ext}")
 
@@ -514,4 +734,4 @@ def ingest_file(
     sql_names = _register_duckdb_tables(duck_conn, dfs)
     for meta in metas:
         meta.sql_name = sql_names[meta.name]
-    return duck_conn, dfs, metas
+    return duck_conn, dfs, metas, declared_fks, used_csv_opts

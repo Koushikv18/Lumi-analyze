@@ -16,11 +16,12 @@ from .analytics_events import build_event_insights
 from .analytics_overview import build_overview
 from .config import MAX_UPLOAD_BYTES, UPLOAD_ROOT
 from .explorer import AggFunc, FilterOp, query_table_explorer
-from .ingestion import ingest_file
+from .ingestion import CsvOptions, ingest_file
 from .pdf_report import generate_pdf_report
 from .schema_detector import infer_schema_and_relationships
 from .security import (
     detect_file_type_label,
+    mask_personal_value,
     sanitize_filename,
     save_upload_limited,
     validate_extension,
@@ -62,8 +63,70 @@ def health() -> dict:
     return {"status": "ok", "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024)}
 
 
+def _build_csv_preview(state: SessionState) -> Optional[dict]:
+    if state.file_ext != ".csv" or not state.tables or state.csv_options is None:
+        return None
+    meta = state.tables[0]
+    df = state.dataframes[meta.name]
+    preview_df = df.head(8)
+    preview_rows: List[Dict[str, Any]] = []
+    for rec in preview_df.to_dict(orient="records"):
+        row_obj: Dict[str, Any] = {}
+        for k, v in rec.items():
+            if v is None or (isinstance(v, float) and v != v):
+                row_obj[str(k)] = None
+            else:
+                val = mask_personal_value(v, str(k))
+                row_obj[str(k)] = val.item() if hasattr(val, "item") else val
+        preview_rows.append(row_obj)
+    opts = state.csv_options
+    return {
+        "options": {
+            "delimiter": opts.delimiter,
+            "encoding": opts.encoding,
+            "decimal": opts.decimal,
+            "thousands": opts.thousands,
+            "dayfirst": opts.dayfirst,
+            "has_header": opts.has_header,
+        },
+        "columns": meta.columns,
+        "preview_rows": preview_rows,
+        "total_rows": meta.row_count,
+    }
+
+
+def _serialize_session(state: SessionState, include_csv_preview: bool = False) -> dict:
+    payload: Dict[str, Any] = {
+        "session_id": state.session_id,
+        "filename": state.filename,
+        "format": state.file_format,
+        "file_size_bytes": state.file_size_bytes,
+        "table_count": len(state.tables),
+        "total_rows": sum(m.row_count for m in state.tables),
+        "requires_csv_confirmation": bool(include_csv_preview and state.file_ext == ".csv"),
+        "tables": [
+            {
+                "name": m.name,
+                "sql_name": m.sql_name,
+                "row_count": m.row_count,
+                "column_count": m.column_count,
+                "columns": m.columns,
+                "blank_rows_removed": m.blank_rows_removed,
+                "header_row_index": m.header_row_index,
+                "banner_summary": m.banner_summary,
+                "object_type": m.object_type,
+                "primary_keys": m.primary_keys,
+            }
+            for m in state.tables
+        ],
+    }
+    if state.file_ext == ".csv":
+        payload["csv_preview"] = _build_csv_preview(state)
+    return payload
+
+
 @app.post("/api/upload")
-async def upload_database(file: UploadFile = File(...)) -> dict:
+async def upload_database(file: UploadFile = File(...), preview: bool = False) -> dict:
     safe_name = sanitize_filename(file.filename)
     ext = validate_extension(safe_name)
     _, format_label = detect_file_type_label(ext)
@@ -74,7 +137,7 @@ async def upload_database(file: UploadFile = File(...)) -> dict:
     try:
         size_bytes = await save_upload_limited(file, dest_path)
         validate_magic_bytes(dest_path, ext)
-        duck_conn, dfs, metas = ingest_file(dest_path, ext, safe_name)
+        duck_conn, dfs, metas, declared_fks, csv_opts = ingest_file(dest_path, ext, safe_name)
     except HTTPException:
         shutil.rmtree(session_dir, ignore_errors=True)
         raise
@@ -94,58 +157,59 @@ async def upload_database(file: UploadFile = File(...)) -> dict:
         duck_conn=duck_conn,
         dataframes=dfs,
         tables=metas,
+        file_path=dest_path,
+        file_ext=ext,
+        declared_foreign_keys=declared_fks,
+        csv_options=csv_opts,
     )
     session_store.put(state)
+    return _serialize_session(state, include_csv_preview=preview)
 
-    return {
-        "session_id": session_id,
-        "filename": safe_name,
-        "format": format_label,
-        "file_size_bytes": size_bytes,
-        "table_count": len(metas),
-        "total_rows": sum(m.row_count for m in metas),
-        "tables": [
-            {
-                "name": m.name,
-                "sql_name": m.sql_name,
-                "row_count": m.row_count,
-                "column_count": m.column_count,
-                "columns": m.columns,
-                "blank_rows_removed": m.blank_rows_removed,
-                "header_row_index": m.header_row_index,
-                "banner_summary": m.banner_summary,
-            }
-            for m in metas
-        ],
-    }
+
+class CsvReparsePayload(BaseModel):
+    delimiter: str = ","
+    encoding: str = "utf-8"
+    decimal: Literal[".", ","] = "."
+    thousands: Optional[Literal[".", ","]] = None
+    dayfirst: bool = False
+    has_header: bool = True
+
+
+@app.post("/api/sessions/{session_id}/reparse-csv")
+def reparse_csv_session(session_id: str, payload: CsvReparsePayload) -> dict:
+    state = _get_session_or_404(session_id)
+    if state.file_ext != ".csv" or state.file_path is None or not state.file_path.exists():
+        raise HTTPException(status_code=400, detail="CSV re-parsing is only available for active CSV uploads.")
+    if payload.delimiter not in {",", ";", "\t", "|"}:
+        raise HTTPException(status_code=400, detail="Unsupported CSV delimiter.")
+    opts = CsvOptions(
+        delimiter=payload.delimiter,
+        encoding=payload.encoding,
+        decimal=payload.decimal,
+        thousands=payload.thousands,
+        dayfirst=payload.dayfirst,
+        has_header=payload.has_header,
+    )
+    new_conn, new_dfs, new_metas, _, used_opts = ingest_file(
+        state.file_path, state.file_ext, state.filename, csv_options=opts
+    )
+    try:
+        state.duck_conn.close()
+    except Exception:
+        pass
+    state.duck_conn = new_conn
+    state.dataframes = new_dfs
+    state.tables = new_metas
+    state.csv_options = used_opts
+    state.schema_override = {}
+    state.cached_schema = None
+    return _serialize_session(state, include_csv_preview=True)
 
 
 @app.get("/api/sessions/{session_id}")
 def get_session_info(session_id: str) -> dict:
-    state = session_store.get(session_id)
-    if state is None:
-        raise HTTPException(status_code=404, detail="Session not found or expired.")
-    return {
-        "session_id": state.session_id,
-        "filename": state.filename,
-        "format": state.file_format,
-        "file_size_bytes": state.file_size_bytes,
-        "table_count": len(state.tables),
-        "total_rows": sum(m.row_count for m in state.tables),
-        "tables": [
-            {
-                "name": m.name,
-                "sql_name": m.sql_name,
-                "row_count": m.row_count,
-                "column_count": m.column_count,
-                "columns": m.columns,
-                "blank_rows_removed": m.blank_rows_removed,
-                "header_row_index": m.header_row_index,
-                "banner_summary": m.banner_summary,
-            }
-            for m in state.tables
-        ],
-    }
+    state = _get_session_or_404(session_id)
+    return _serialize_session(state)
 
 
 @app.delete("/api/sessions/{session_id}")
@@ -170,7 +234,10 @@ def _get_session_or_404(session_id: str) -> SessionState:
 def get_resolved_schema(state: SessionState) -> Dict[str, Any]:
     if state.cached_schema is None:
         state.cached_schema = infer_schema_and_relationships(
-            state.dataframes, state.schema_override
+            state.dataframes,
+            state.schema_override,
+            tables_meta=state.tables,
+            declared_foreign_keys=state.declared_foreign_keys,
         )
     return state.cached_schema
 

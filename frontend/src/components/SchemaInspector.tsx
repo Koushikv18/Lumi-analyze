@@ -113,6 +113,7 @@ export function SchemaInspector({
             >
               {tables.map((t) => (
                 <option key={t.name} value={t.name}>
+                  {t.object_type === "view" ? "[View] " : ""}
                   {t.name} ({t.row_count} rows)
                 </option>
               ))}
@@ -151,6 +152,11 @@ export function SchemaInspector({
                     <td className="py-3 pr-4 font-medium text-slate-900">
                       <div className="flex items-center gap-2">
                         <span>{col.column}</span>
+                        {col.is_primary_key && (
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200">
+                            PK ({col.key_source ?? "declared"})
+                          </span>
+                        )}
                         {col.overridden && (
                           <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
                             edited
@@ -227,10 +233,17 @@ export function SchemaInspector({
           <div>
             <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900">
               <Link2 className="h-4 w-4 text-indigo-600" />
-              Inferred Table Relationships ({schema.relationships.length})
+              Table Relationships ({schema.relationships.length})
+              {schema.relationship_source && (
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                  {schema.relationship_source === "declared"
+                    ? "from database metadata"
+                    : "inferred"}
+                </span>
+              )}
             </h3>
             <p className="text-xs text-slate-500">
-              Foreign keys, rollup subsets, and cross-table shared entities inferred from data overlap.
+              Declared database foreign keys take precedence; inference runs only when none are declared.
             </p>
           </div>
         </div>
@@ -251,6 +264,17 @@ export function SchemaInspector({
                     <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold uppercase text-indigo-700">
                       {rel.type.replace("_", " ")}
                     </span>
+                    {rel.source && (
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                          rel.source === "declared"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {rel.source}
+                      </span>
+                    )}
                     <span className="font-medium text-slate-900">
                       {rel.from_table}.{rel.from_column} → {rel.to_table}.{rel.to_column}
                     </span>

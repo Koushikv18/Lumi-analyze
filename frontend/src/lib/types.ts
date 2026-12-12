@@ -9,6 +9,24 @@ export interface TableSummary {
   blank_rows_removed: number;
   header_row_index: number | null;
   banner_summary: string[];
+  object_type?: "table" | "view";
+  primary_keys?: string[];
+}
+
+export interface CsvParseOptions {
+  delimiter: string;
+  encoding: string;
+  decimal: "." | ",";
+  thousands: "." | "," | null;
+  dayfirst: boolean;
+  has_header: boolean;
+}
+
+export interface CsvPreviewData {
+  options: CsvParseOptions;
+  columns: string[];
+  preview_rows: Array<Record<string, string | number | boolean | null>>;
+  total_rows: number;
 }
 
 export interface UploadSession {
@@ -18,6 +36,8 @@ export interface UploadSession {
   file_size_bytes: number;
   table_count: number;
   total_rows: number;
+  requires_csv_confirmation?: boolean;
+  csv_preview?: CsvPreviewData | null;
   tables: TableSummary[];
 }
 
@@ -33,11 +53,14 @@ export interface ColumnSchema {
   unique_count: number;
   mask_by_default: boolean;
   overridden?: boolean;
+  is_primary_key?: boolean;
+  key_source?: "declared" | null;
 }
 
 export interface InferredRelationship {
   id: string;
   type: "rollup_subset" | "foreign_key" | "shared_entity";
+  source?: "declared" | "inferred";
   from_table: string;
   from_column: string;
   to_table: string;
@@ -60,6 +83,11 @@ export interface RollupTableInfo {
 
 export interface SchemaResponse {
   tables: Record<string, ColumnSchema[]>;
+  table_objects?: Record<
+    string,
+    { object_type: "table" | "view"; primary_keys: string[]; dayfirst: boolean }
+  >;
+  relationship_source?: "declared" | "inferred";
   relationships: InferredRelationship[];
   rollup_tables: RollupTableInfo[];
 }

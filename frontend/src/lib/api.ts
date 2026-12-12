@@ -2,6 +2,7 @@ import type {
   AggFunc,
   CollegeAliasResponse,
   ColumnClass,
+  CsvParseOptions,
   EventInsightsResponse,
   ExplorerFilter,
   ExplorerResponse,
@@ -24,16 +25,29 @@ async function parseError(res: Response): Promise<string> {
   return `Request failed with status ${res.status}`;
 }
 
-export async function uploadFile(file: File): Promise<UploadSession> {
+export async function uploadFile(file: File, previewCsv = true): Promise<UploadSession> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${API_BASE}/api/upload`, {
+  const res = await fetch(`${API_BASE}/api/upload?preview=${previewCsv ? "true" : "false"}`, {
     method: "POST",
     body: form,
   });
   if (!res.ok) {
     throw new Error(await parseError(res));
   }
+  return res.json();
+}
+
+export async function reparseCsv(
+  sessionId: string,
+  options: CsvParseOptions
+): Promise<UploadSession> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/reparse-csv`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(options),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 

@@ -15,7 +15,52 @@ PiiSubtype = Optional[Literal["email", "phone", "name", "other"]]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CODE_ID_RE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9][A-Za-z0-9_\-]{2,28}$")
 USN_PATTERN_RE = re.compile(r"^[0-9][A-Za-z]{2}\d{2}[A-Za-z]{2,3}\d{2,4}$")
-DATE_SEPARATOR_RE = re.compile(r"[-/:T]|[A-Za-z]{3,}")
+DATE_SEPARATOR_RE = re.compile(r"[-/:.T]|[A-Za-z]{3,}")
+ISBN_HYPHEN_RE = re.compile(r"^(?:97[89][\- ]?)?\d[\d\- ]{8,15}[\dXx]$")
+
+PHONE_HEADER_TOKENS = {"phone", "mobile", "cell", "tel", "telephone", "whatsapp", "fax", "contact"}
+NON_PHONE_NUMBER_TOKENS = {
+    "isbn",
+    "ean",
+    "upc",
+    "gtin",
+    "asin",
+    "issn",
+    "order",
+    "invoice",
+    "tracking",
+    "awb",
+    "shipment",
+    "barcode",
+    "serial",
+    "account",
+    "acct",
+    "card",
+    "zip",
+    "postal",
+    "pin",
+    "code",
+    "sku",
+    "id",
+    "usn",
+    "roll",
+    "reg",
+    "salary",
+    "price",
+    "amount",
+    "revenue",
+    "budget",
+    "population",
+    "year",
+    "timestamp",
+    "epoch",
+    "qty",
+    "quantity",
+    "reference",
+    "ref",
+    "book",
+    "number",
+}
 
 CATEGORY_HEADER_TOKENS = {
     "college",
@@ -106,6 +151,16 @@ ID_HEADER_TOKENS = {
     "registration_no",
     "ticket",
     "key",
+    "isbn",
+    "ean",
+    "upc",
+    "gtin",
+    "asin",
+    "issn",
+    "order",
+    "tracking",
+    "barcode",
+    "serial",
 }
 
 
@@ -126,10 +181,39 @@ def _is_email_series(samples: List[Any], col_lower: str) -> bool:
     return False
 
 
+def _looks_like_isbn(s: str) -> bool:
+    clean = re.sub(r"[\s\-]", "", s.strip())
+    if len(clean) == 13 and clean.isdigit() and clean.startswith(("978", "979")):
+        total = sum(int(ch) * (1 if i % 2 == 0 else 3) for i, ch in enumerate(clean[:12]))
+        check = (10 - (total % 10)) % 10
+        return check == int(clean[12])
+    if len(clean) == 10 and re.fullmatch(r"\d{9}[\dXx]", clean):
+        total = sum((10 - i) * (10 if ch.upper() == "X" else int(ch)) for i, ch in enumerate(clean))
+        return total % 11 == 0
+    return False
+
+
 def _is_phone_series(samples: List[Any], col_lower: str) -> bool:
     if not samples:
         return False
+    tokens = set(_header_tokens(col_lower))
+    has_phone_header = bool(tokens & PHONE_HEADER_TOKENS)
+    if (tokens & NON_PHONE_NUMBER_TOKENS) and not has_phone_header:
+        return False
+
+    # Reject ISBN-10 / ISBN-13 columns when header is not explicitly a phone column
+    if not has_phone_header:
+        isbn_hits = (
+            0
+            if (tokens & PHONE_HEADER_TOKENS)
+            else sum(1 for v in samples if _looks_like_isbn(str(v)))
+        )
+        if (isbn_hits / len(samples)) >= 0.3:
+            return False
+
     phone_hits = 0
+    punct_phone_hits = 0
+    plain_ints: List[int] = []
     for v in samples:
         s = str(v).strip()
         if s.endswith(".0") and s[:-2].isdigit():
@@ -137,22 +221,40 @@ def _is_phone_series(samples: List[Any], col_lower: str) -> bool:
         digits = re.sub(r"[\s\-\+\(\).]", "", s)
         if re.fullmatch(r"\d{7,15}", digits):
             phone_hits += 1
+            if s.startswith("+") or ("(" in s and ")" in s):
+                punct_phone_hits += 1
+            elif digits.isdigit():
+                plain_ints.append(int(digits))
+
     ratio = phone_hits / len(samples)
-    has_phone_header = any(k in col_lower for k in ("phone", "mobile", "contact", "tel", "whatsapp"))
     if has_phone_header and ratio >= 0.4:
         return True
-    # Purely 10-12 digit numbers without decimals -> phone when >= 75% match 10+ digits
-    ten_digit_hits = sum(
-        1
-        for v in samples
-        if re.fullmatch(r"\d{10,13}", re.sub(r"[\s\-\+\(\).]", "", str(v).strip().removesuffix(".0")))
-    )
-    if ten_digit_hits / len(samples) >= 0.75:
+
+    # Reject monotonically sequential long integers (e.g. order numbers, invoice IDs)
+    if len(plain_ints) >= 3:
+        sorted_ints = sorted(set(plain_ints))
+        if len(sorted_ints) >= 3:
+            diffs = [sorted_ints[i + 1] - sorted_ints[i] for i in range(len(sorted_ints) - 1)]
+            if sum(1 for d in diffs if d == 1) / len(diffs) >= 0.5:
+                return False
+
+    # Without an explicit phone header, require explicit phone formatting (+ or parentheses)
+    # OR exact 10-digit numbers in generic unnamed columns (e.g. "Column 5")
+    if (punct_phone_hits / len(samples)) >= 0.6:
         return True
+    is_generic_col = col_lower.startswith(("column ", "col_", "unnamed"))
+    if is_generic_col:
+        ten_digit_hits = sum(
+            1
+            for v in samples
+            if re.fullmatch(r"\d{10}", re.sub(r"[\s\-\+\(\).]", "", str(v).strip().removesuffix(".0")))
+        )
+        if (ten_digit_hits / len(samples)) >= 0.75:
+            return True
     return False
 
 
-def _is_date_series(series: pd.Series, samples: List[Any], col_lower: str) -> bool:
+def _is_date_series(series: pd.Series, samples: List[Any], col_lower: str, dayfirst: bool = False) -> bool:
     if pd.api.types.is_datetime64_any_dtype(series):
         return True
     if not samples:
@@ -171,7 +273,9 @@ def _is_date_series(series: pd.Series, samples: List[Any], col_lower: str) -> bo
         return False
 
     try:
-        parsed = pd.to_datetime(pd.Series(sep_samples[:100]), errors="coerce", format="mixed")
+        parsed = pd.to_datetime(
+            pd.Series(sep_samples[:100]), errors="coerce", format="mixed", dayfirst=dayfirst
+        )
     except Exception:
         return False
     valid = parsed.dropna()
@@ -240,7 +344,9 @@ def _infer_semantic_role(col_name: str, col_class: ColumnClass, pii_subtype: Pii
     return None
 
 
-def classify_column(series: pd.Series, col_name: str, row_count: int) -> Dict[str, Any]:
+def classify_column(
+    series: pd.Series, col_name: str, row_count: int, dayfirst: bool = False
+) -> Dict[str, Any]:
     """Classify a single column into ID, date, category, number, text, or personal_data."""
     non_null = series.dropna()
     non_null_count = int(len(non_null))
@@ -284,19 +390,35 @@ def classify_column(series: pd.Series, col_name: str, row_count: int) -> Dict[st
         pii_subtype = "other"
         confidence = 0.88
     # 2. Date / Timestamp
-    elif _is_date_series(series, samples, col_lower):
+    elif _is_date_series(series, samples, col_lower, dayfirst=dayfirst):
         col_class = "date"
         confidence = 0.94
-    # 3. ID columns (alphanumeric codes, explicit ID headers, or USNs)
+    # 3. ID columns (alphanumeric codes, explicit ID headers, ISBNs, order numbers, or USNs)
     else:
         code_hits = sum(
             1 for v in samples if isinstance(v, str) and CODE_ID_RE.match(v.strip().split()[0])
         )
         code_ratio = (code_hits / len(samples)) if samples else 0.0
-        has_id_header = bool(tokens & ID_HEADER_TOKENS) or col_lower.endswith("_id") or col_lower.endswith(" id")
+        isbn_hits = (
+            0
+            if (tokens & PHONE_HEADER_TOKENS)
+            else sum(1 for v in samples if _looks_like_isbn(str(v)))
+        )
+        has_id_header = (
+            bool(tokens & ID_HEADER_TOKENS)
+            or col_lower.endswith("_id")
+            or col_lower.endswith(" id")
+            or col_lower.endswith("_no")
+            or col_lower.endswith("_number")
+        ) and not (tokens & {"amount", "price", "total", "revenue", "qty", "quantity", "phone", "mobile"})
         is_num = _is_numeric_series(series, samples)
 
-        if has_id_header and non_null_count > 0 and (not is_num or unique_ratio >= 0.75 or "id" in tokens):
+        if (isbn_hits / max(1, len(samples))) >= 0.5 and non_null_count > 0:
+            col_class = "id"
+            confidence = 0.95
+        elif has_id_header and non_null_count > 0 and (
+            not is_num or unique_ratio >= 0.75 or bool(tokens & {"id", "order", "isbn", "sku", "tracking"})
+        ):
             col_class = "id"
             confidence = 0.94
         elif code_ratio >= 0.65 and non_null_count > 0 and (unique_ratio >= 0.35 or non_null_count <= 20):
@@ -368,23 +490,44 @@ def _normalized_value_set(series: pd.Series, col_type: str, pii_subtype: PiiSubt
 def infer_schema_and_relationships(
     dataframes: Dict[str, pd.DataFrame],
     override: Optional[Dict[str, Any]] = None,
+    tables_meta: Optional[List[Any]] = None,
+    declared_foreign_keys: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
-    """Detect column schemas for all tables and infer cross-table relationships."""
+    """Detect column schemas for all tables and resolve declared or inferred relationships."""
     override = override or {}
     col_overrides: Dict[str, Dict[str, Any]] = override.get("columns", {})
     rollup_overrides: Dict[str, bool] = override.get("rollup_tables", {})
     ignored_rels: Set[str] = set(override.get("ignored_relationships", []))
     custom_rels: List[Dict[str, Any]] = override.get("custom_relationships", [])
+    declared_foreign_keys = declared_foreign_keys or []
 
+    meta_by_name = {m.name: m for m in (tables_meta or [])}
+    table_objects: Dict[str, Dict[str, Any]] = {}
     tables_schema: Dict[str, List[Dict[str, Any]]] = {}
     value_sets: Dict[Tuple[str, str], Set[str]] = {}
 
     for tname, df in dataframes.items():
+        tmeta = meta_by_name.get(tname)
+        declared_pks = set(getattr(tmeta, "primary_keys", []) or [])
+        dayfirst = bool(getattr(tmeta, "dayfirst", False))
+        table_objects[tname] = {
+            "object_type": getattr(tmeta, "object_type", "table"),
+            "primary_keys": list(getattr(tmeta, "primary_keys", []) or []),
+            "dayfirst": dayfirst,
+        }
+
         cols_meta: List[Dict[str, Any]] = []
         t_over = col_overrides.get(tname, {})
         for col in df.columns:
             col_str = str(col)
-            meta = classify_column(df[col], col_str, len(df))
+            meta = classify_column(df[col], col_str, len(df), dayfirst=dayfirst)
+            is_pk = col_str in declared_pks
+            meta["is_primary_key"] = is_pk
+            meta["key_source"] = "declared" if is_pk else None
+            if is_pk and meta["type"] not in {"personal_data", "date"}:
+                meta["type"] = "id"
+                meta["confidence"] = 1.0
+
             if col_str in t_over:
                 ov = t_over[col_str]
                 if "type" in ov and ov["type"] in {"id", "date", "category", "number", "text", "personal_data"}:
@@ -407,9 +550,40 @@ def infer_schema_and_relationships(
 
     relationships: List[Dict[str, Any]] = []
     rollup_tables: Dict[str, Dict[str, Any]] = {}
+    relationship_source = "declared" if declared_foreign_keys else "inferred"
+
+    if declared_foreign_keys:
+        # Use declared database metadata first; skip heuristic FK guessing
+        for fk in declared_foreign_keys:
+            child_t, child_c = fk["from_table"], fk["from_column"]
+            parent_t, parent_c = fk["to_table"], fk["to_column"]
+            rel_id = f"declared_fk::{child_t}.{child_c}->{parent_t}.{parent_c}"
+            if rel_id in ignored_rels:
+                continue
+            overlap_cnt = 0
+            if child_t in dataframes and parent_t in dataframes:
+                if child_c in dataframes[child_t].columns and parent_c in dataframes[parent_t].columns:
+                    c_vals = _normalized_value_set(dataframes[child_t][child_c], "id", None)
+                    p_vals = _normalized_value_set(dataframes[parent_t][parent_c], "id", None)
+                    overlap_cnt = len(c_vals & p_vals)
+            relationships.append({
+                "id": rel_id,
+                "type": "foreign_key",
+                "source": "declared",
+                "from_table": child_t,
+                "from_column": child_c,
+                "to_table": parent_t,
+                "to_column": parent_c,
+                "overlap_count": overlap_cnt,
+                "confidence": 1.0,
+                "description": (
+                    f"Declared foreign key: '{child_t}.{child_c}' -> '{parent_t}.{parent_c}' "
+                    f"({overlap_cnt} matching keys)."
+                ),
+            })
 
     table_names = list(dataframes.keys())
-    if len(table_names) > 1:
+    if len(table_names) > 1 and not declared_foreign_keys:
         # 1. Detect rollup/subset tables (a table whose entity keys are >=70% covered across >=2 other tables)
         for candidate in table_names:
             cand_cols = [
@@ -540,6 +714,7 @@ def infer_schema_and_relationships(
                                 fk_candidates.append({
                                     "id": rel_id,
                                     "type": "foreign_key",
+                                    "source": "inferred",
                                     "from_table": child_t,
                                     "from_column": child_c,
                                     "to_table": parent_t,
@@ -577,6 +752,7 @@ def infer_schema_and_relationships(
                     relationships.append({
                         "id": rel_id,
                         "type": "shared_entity",
+                        "source": "inferred",
                         "from_table": f"{len(info['tables'])} tables",
                         "from_column": role,
                         "to_table": f"{len(info['tables'])} tables",
@@ -608,6 +784,8 @@ def infer_schema_and_relationships(
 
     return {
         "tables": tables_schema,
+        "table_objects": table_objects,
+        "relationship_source": relationship_source,
         "relationships": relationships,
         "rollup_tables": list(rollup_tables.values()),
     }

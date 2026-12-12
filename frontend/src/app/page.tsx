@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BarChart3, CalendarRange, Download, Layers, LayoutDashboard, LogOut, Table2 } from "lucide-react";
+import { CsvPreviewStep } from "@/components/CsvPreviewStep";
 import { EventInsightsDashboard } from "@/components/EventInsightsDashboard";
 import { OverviewDashboard } from "@/components/OverviewDashboard";
 import { SchemaInspector } from "@/components/SchemaInspector";
@@ -15,6 +16,7 @@ import {
   getOverview,
   getPdfReportUrl,
   getSchema,
+  reparseCsv,
   updateCollegeAliases,
   updateSchema,
   uploadFile,
@@ -22,6 +24,7 @@ import {
 import type {
   CollegeAliasResponse,
   ColumnClass,
+  CsvParseOptions,
   EventInsightsResponse,
   OverviewResponse,
   SchemaResponse,
@@ -41,6 +44,8 @@ export default function HomePage() {
   const [ignoredRelIds, setIgnoredRelIds] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
   const [isUploading, setIsUploading] = useState(false);
+  const [isReparsingCsv, setIsReparsingCsv] = useState(false);
+  const [pendingCsvConfirm, setPendingCsvConfirm] = useState(false);
   const [isSavingSchema, setIsSavingSchema] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,6 +72,22 @@ export default function HomePage() {
     }
   }, []);
 
+  const loadSessionAnalytics = useCallback(async (sid: string) => {
+    const [nextSchema, nextOverview, nextEvents, nextAliases] = await Promise.all([
+      getSchema(sid),
+      getOverview(sid),
+      getEventInsights(sid),
+      getCollegeAliases(sid),
+    ]);
+    setSchema(nextSchema);
+    setOverview(nextOverview);
+    setEventInsights(nextEvents);
+    setCollegeAliases(nextAliases);
+    setOverviewTable("");
+    setIgnoredRelIds([]);
+    setActiveTab("overview");
+  }, []);
+
   const handleUpload = async (file: File) => {
     setError(null);
     setIsUploading(true);
@@ -74,25 +95,49 @@ export default function HomePage() {
       if (session) {
         await endSession(session.session_id).catch(() => {});
       }
-      const nextSession = await uploadFile(file);
-      const [nextSchema, nextOverview, nextEvents, nextAliases] = await Promise.all([
-        getSchema(nextSession.session_id),
-        getOverview(nextSession.session_id),
-        getEventInsights(nextSession.session_id),
-        getCollegeAliases(nextSession.session_id),
-      ]);
+      const nextSession = await uploadFile(file, true);
       setSession(nextSession);
-      setSchema(nextSchema);
-      setOverview(nextOverview);
-      setEventInsights(nextEvents);
-      setCollegeAliases(nextAliases);
-      setOverviewTable("");
-      setIgnoredRelIds([]);
-      setActiveTab("overview");
+      if (nextSession.requires_csv_confirmation && nextSession.csv_preview) {
+        setPendingCsvConfirm(true);
+        setSchema(null);
+        setOverview(null);
+        setEventInsights(null);
+        setCollegeAliases(null);
+      } else {
+        setPendingCsvConfirm(false);
+        await loadSessionAnalytics(nextSession.session_id);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const handleReparseCsv = async (opts: CsvParseOptions) => {
+    if (!session) return;
+    setIsReparsingCsv(true);
+    setError(null);
+    try {
+      const updated = await reparseCsv(session.session_id, opts);
+      setSession(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to re-parse CSV.");
+    } finally {
+      setIsReparsingCsv(false);
+    }
+  };
+
+  const handleConfirmCsv = async () => {
+    if (!session) return;
+    setIsReparsingCsv(true);
+    try {
+      await loadSessionAnalytics(session.session_id);
+      setPendingCsvConfirm(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to analyze CSV.");
+    } finally {
+      setIsReparsingCsv(false);
     }
   };
 
@@ -101,6 +146,7 @@ export default function HomePage() {
       await endSession(session.session_id).catch(() => {});
     }
     setSession(null);
+    setPendingCsvConfirm(false);
     setSchema(null);
     setOverview(null);
     setEventInsights(null);
@@ -160,7 +206,7 @@ export default function HomePage() {
             </div>
             <div>
               <h1 className="text-base font-bold tracking-tight text-slate-900">Lumi-Analyze</h1>
-              <p className="text-xs text-slate-500">Local Tabular &amp; Event Analytics</p>
+              <p className="text-xs text-slate-500">General Database &amp; Tabular Analyzer</p>
             </div>
           </div>
 
@@ -173,15 +219,17 @@ export default function HomePage() {
                   {session.total_rows.toLocaleString()} rows
                 </p>
               </div>
-              <a
-                href={getPdfReportUrl(session.session_id)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export PDF
-              </a>
+              {!pendingCsvConfirm && (
+                <a
+                  href={getPdfReportUrl(session.session_id)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export PDF
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => void handleResetSession()}
@@ -203,12 +251,21 @@ export default function HomePage() {
                 Understand any tabular database in seconds
               </h2>
               <p className="mt-2 text-sm text-slate-600">
-                Upload an event registration workbook or any CSV, Excel, or SQLite database.
-                Everything runs locally and uploads are deleted when your session ends.
+                Upload any CSV, Excel workbook, or SQLite database. Schema, relationships, and
+                insights run locally with optional domain packs.
               </p>
             </div>
             <UploadPanel onFileSelected={handleUpload} isUploading={isUploading} error={error} />
           </div>
+        ) : pendingCsvConfirm && session.csv_preview ? (
+          <CsvPreviewStep
+            filename={session.filename}
+            preview={session.csv_preview}
+            isReparsing={isReparsingCsv}
+            onReparse={handleReparseCsv}
+            onConfirm={handleConfirmCsv}
+            onCancel={handleResetSession}
+          />
         ) : (
           <div className="space-y-6">
             <nav className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
@@ -236,7 +293,7 @@ export default function HomePage() {
                   }`}
                 >
                   <CalendarRange className="h-4 w-4" />
-                  Event Insights
+                  Insight Pack: Events
                 </button>
               )}
 

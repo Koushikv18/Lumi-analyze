@@ -187,13 +187,17 @@ def build_event_insights(
         }
 
     # 2. Registrations over time & Peak sign-up periods (only when date columns exist)
+    meta_by_name = {m.name: m for m in tables_meta}
     date_records: List[pd.Timestamp] = []
     for ctx in contexts:
         tname = ctx["table"]
         df = dataframes[tname]
+        dayfirst = bool(meta_by_name[tname].dayfirst) if tname in meta_by_name else False
         for c in schema["tables"].get(tname, []):
             if c["type"] == "date":
-                parsed = pd.to_datetime(df[c["column"]], errors="coerce", format="mixed").dropna()
+                parsed = pd.to_datetime(
+                    df[c["column"]], errors="coerce", format="mixed", dayfirst=dayfirst
+                ).dropna()
                 date_records.extend(parsed.tolist())
                 break
 

@@ -168,11 +168,35 @@ def mask_personal_value(value: object, column_hint: str = "") -> object:
     hint = column_hint.lower()
     if USN_VALUE_RE.match(s) or any(k in hint for k in ("usn", "student_id", "roll")):
         return mask_student_id(s)
+    hint_tokens = {t for t in re.split(r"[^a-z0-9]+", hint) if t}
+    is_non_phone_col = bool(
+        hint_tokens
+        & {
+            "isbn",
+            "ean",
+            "upc",
+            "gtin",
+            "asin",
+            "issn",
+            "order",
+            "invoice",
+            "tracking",
+            "barcode",
+            "serial",
+            "account",
+            "sku",
+            "amount",
+            "price",
+            "revenue",
+            "total",
+        }
+    )
+    has_phone_hint = bool(hint_tokens & {"phone", "mobile", "contact", "tel", "telephone", "whatsapp", "fax", "cell"})
     digits = re.sub(r"[\s\-\+\(\).]", "", s)
-    if re.fullmatch(r"\d{7,15}", digits) and (
-        "phone" in hint or "mobile" in hint or "contact" in hint or "tel" in hint or len(digits) >= 9
-    ):
-        return mask_phone(s)
+    if not is_non_phone_col and re.fullmatch(r"\d{7,15}", digits):
+        has_phone_punct = s.startswith("+") or ("(" in s and ")" in s)
+        if has_phone_hint or (has_phone_punct and not s.startswith(("978-", "979-"))):
+            return mask_phone(s)
     if any(k in hint for k in ("participant", "lead", "attendee", "full_name", "first_name", "last_name")):
         return mask_name(s)
     return value

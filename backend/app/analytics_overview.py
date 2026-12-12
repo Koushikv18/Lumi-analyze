@@ -88,8 +88,10 @@ def _compute_numeric_distribution(series: pd.Series, col_name: str, table_name: 
     }
 
 
-def _compute_time_trend(series: pd.Series, col_name: str, table_name: str) -> Optional[Dict[str, Any]]:
-    parsed = pd.to_datetime(series.dropna(), errors="coerce", format="mixed").dropna()
+def _compute_time_trend(
+    series: pd.Series, col_name: str, table_name: str, dayfirst: bool = False
+) -> Optional[Dict[str, Any]]:
+    parsed = pd.to_datetime(series.dropna(), errors="coerce", format="mixed", dayfirst=dayfirst).dropna()
     if parsed.empty:
         return None
 
@@ -202,7 +204,7 @@ def build_overview(
                 if dist is not None:
                     numeric_distributions.append(dist)
             elif c["type"] == "date":
-                trend = _compute_time_trend(df[col_name], col_name, tname)
+                trend = _compute_time_trend(df[col_name], col_name, tname, dayfirst=m.dayfirst)
                 if trend is not None:
                     time_trends.append(trend)
             elif c["type"] == "category" and not c.get("mask_by_default"):

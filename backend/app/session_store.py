@@ -14,7 +14,7 @@ import duckdb
 import pandas as pd
 
 from .config import SESSION_TTL_SECONDS, UPLOAD_ROOT
-from .ingestion import TableMeta
+from .ingestion import CsvOptions, TableMeta
 
 
 @dataclass
@@ -27,6 +27,10 @@ class SessionState:
     duck_conn: duckdb.DuckDBPyConnection
     dataframes: Dict[str, pd.DataFrame]
     tables: List[TableMeta]
+    file_path: Optional[Path] = None
+    file_ext: str = ""
+    declared_foreign_keys: List[Dict[str, str]] = field(default_factory=list)
+    csv_options: Optional[CsvOptions] = None
     created_at: float = field(default_factory=time.time)
     last_accessed: float = field(default_factory=time.time)
     schema_override: Dict[str, Any] = field(default_factory=dict)

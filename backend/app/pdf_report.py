@@ -11,7 +11,8 @@ from fpdf import FPDF
 from .security import mask_email, mask_name, mask_personal_value, mask_phone, mask_student_id
 
 EMAIL_ANY_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-PHONE_ANY_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\s\-]{8,14}\d)(?!\d)")
+# Match formatted phone numbers (+country, parentheses, or space/dash groups) without catching 13-digit ISBNs/order IDs
+PHONE_ANY_RE = re.compile(r"(?<!\d)(?:\+\d{1,3}[\s\-]?\(?\d{2,4}\)?[\s\-]?\d{3,5}[\s\-]?\d{3,5}|\(\d{3,5}\)[\s\-]?\d{3,5}[\s\-]?\d{3,5})(?!\d)")
 USN_ANY_RE = re.compile(r"\b[0-9][A-Za-z]{2}\d{2}[A-Za-z]{2,3}\d{2,4}\b")
 
 
