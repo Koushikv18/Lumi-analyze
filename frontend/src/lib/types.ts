@@ -118,3 +118,64 @@ export interface OverviewResponse {
     values: Array<{ label: string; count: number }>;
   }>;
 }
+
+export interface EventInsightsResponse {
+  is_event_dataset: boolean;
+  supported_panels: string[];
+  excluded_rollups: string[];
+  registrations_per_event: {
+    total_events: number;
+    total_registrations: number;
+    total_distinct_ids: number;
+    events: Array<{ event: string; registrations: number; distinct_ids: number }>;
+  } | null;
+  registrations_over_time: {
+    granularity: string;
+    total_dated_registrations: number;
+    min_date: string;
+    max_date: string;
+    series: Array<{ period: string; count: number }>;
+  } | null;
+  peak_periods: {
+    granularity: string;
+    top_periods: Array<{ period: string; count: number }>;
+    busiest_weekday: string;
+  } | null;
+  repeat_attendees: {
+    matched_by: string;
+    unique_attendees: number;
+    repeat_attendees: number;
+    repeat_rate_pct: number;
+    max_events_attended: number;
+    event_count_distribution: Array<{ events_attended: number; attendee_count: number }>;
+    top_repeat_attendees: Array<{
+      masked_id: string;
+      event_count: number;
+      events: string[];
+    }>;
+  } | null;
+  college_split: {
+    unique_colleges: number;
+    total_tagged_rows: number;
+    top_colleges: Array<{ college: string; count: number; pct: number }>;
+  } | null;
+  department_split: {
+    unique_departments: number;
+    total_tagged_rows: number;
+    departments: Array<{ department: string; count: number; pct: number }>;
+  } | null;
+  attendance_conversion: {
+    attended: number;
+    absent: number;
+    other: number;
+    total_marked: number;
+    attendance_rate_pct: number;
+  } | null;
+  payment_conversion: {
+    paid: number;
+    unpaid: number;
+    total_records: number;
+    conversion_rate_pct: number;
+    total_revenue: number | null;
+  } | null;
+}

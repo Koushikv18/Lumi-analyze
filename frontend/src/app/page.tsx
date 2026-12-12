@@ -1,26 +1,35 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { BarChart3, Layers, LayoutDashboard, LogOut } from "lucide-react";
+import { BarChart3, CalendarRange, Layers, LayoutDashboard, LogOut } from "lucide-react";
+import { EventInsightsDashboard } from "@/components/EventInsightsDashboard";
 import { OverviewDashboard } from "@/components/OverviewDashboard";
 import { SchemaInspector } from "@/components/SchemaInspector";
 import { UploadPanel } from "@/components/UploadPanel";
 import {
   endSession,
   endSessionBeacon,
+  getEventInsights,
   getOverview,
   getSchema,
   updateSchema,
   uploadFile,
 } from "@/lib/api";
-import type { ColumnClass, OverviewResponse, SchemaResponse, UploadSession } from "@/lib/types";
+import type {
+  ColumnClass,
+  EventInsightsResponse,
+  OverviewResponse,
+  SchemaResponse,
+  UploadSession,
+} from "@/lib/types";
 
-type ActiveTab = "overview" | "schema";
+type ActiveTab = "overview" | "events" | "schema";
 
 export default function HomePage() {
   const [session, setSession] = useState<UploadSession | null>(null);
   const [schema, setSchema] = useState<SchemaResponse | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [eventInsights, setEventInsights] = useState<EventInsightsResponse | null>(null);
   const [overviewTable, setOverviewTable] = useState<string>("");
   const [ignoredRelIds, setIgnoredRelIds] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
@@ -37,9 +46,16 @@ export default function HomePage() {
     return () => window.removeEventListener("beforeunload", onUnload);
   }, [session]);
 
-  const refreshOverview = useCallback(async (sid: string, tableFilter: string) => {
-    const ov = await getOverview(sid, tableFilter || undefined);
+  const refreshAnalytics = useCallback(async (sid: string, tableFilter: string) => {
+    const [ov, ev] = await Promise.all([
+      getOverview(sid, tableFilter || undefined),
+      getEventInsights(sid),
+    ]);
     setOverview(ov);
+    setEventInsights(ev);
+    if (!ev.is_event_dataset) {
+      setActiveTab((prev) => (prev === "events" ? "overview" : prev));
+    }
   }, []);
 
   const handleUpload = async (file: File) => {
@@ -50,13 +66,15 @@ export default function HomePage() {
         await endSession(session.session_id).catch(() => {});
       }
       const nextSession = await uploadFile(file);
-      const [nextSchema, nextOverview] = await Promise.all([
+      const [nextSchema, nextOverview, nextEvents] = await Promise.all([
         getSchema(nextSession.session_id),
         getOverview(nextSession.session_id),
+        getEventInsights(nextSession.session_id),
       ]);
       setSession(nextSession);
       setSchema(nextSchema);
       setOverview(nextOverview);
+      setEventInsights(nextEvents);
       setOverviewTable("");
       setIgnoredRelIds([]);
       setActiveTab("overview");
@@ -74,6 +92,7 @@ export default function HomePage() {
     setSession(null);
     setSchema(null);
     setOverview(null);
+    setEventInsights(null);
     setOverviewTable("");
     setIgnoredRelIds([]);
     setError(null);
@@ -85,7 +104,7 @@ export default function HomePage() {
     try {
       const updated = await updateSchema(session.session_id, payload);
       setSchema(updated);
-      await refreshOverview(session.session_id, overviewTable);
+      await refreshAnalytics(session.session_id, overviewTable);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update schema.");
     } finally {
@@ -96,7 +115,8 @@ export default function HomePage() {
   const handleOverviewTableChange = async (tbl: string) => {
     setOverviewTable(tbl);
     if (!session) return;
-    await refreshOverview(session.session_id, tbl);
+    const ov = await getOverview(session.session_id, tbl || undefined);
+    setOverview(ov);
   };
 
   return (
@@ -164,6 +184,22 @@ export default function HomePage() {
                 <LayoutDashboard className="h-4 w-4" />
                 Overview
               </button>
+
+              {eventInsights?.is_event_dataset && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("events")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                    activeTab === "events"
+                      ? "bg-indigo-600 text-white"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  <CalendarRange className="h-4 w-4" />
+                  Event Insights
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setActiveTab("schema")}
@@ -185,6 +221,10 @@ export default function HomePage() {
                 selectedTable={overviewTable}
                 onSelectTable={(t) => void handleOverviewTableChange(t)}
               />
+            )}
+
+            {activeTab === "events" && eventInsights?.is_event_dataset && (
+              <EventInsightsDashboard insights={eventInsights} />
             )}
 
             {activeTab === "schema" && schema && (

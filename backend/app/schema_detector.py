@@ -222,7 +222,7 @@ def _infer_semantic_role(col_name: str, col_class: ColumnClass, pii_subtype: Pii
         return "department"
     if "track" in tokens:
         return "track"
-    if "event" in tokens and col_class == "category":
+    if ("event" in tokens or "events" in tokens) and col_class == "category":
         return "event_name"
     if any(k in low for k in ("attend", "present", "check_in", "checkin")):
         return "attendance"

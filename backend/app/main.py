@@ -10,6 +10,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from .analytics_events import build_event_insights
 from .analytics_overview import build_overview
 from .config import MAX_UPLOAD_BYTES, UPLOAD_ROOT
 from .ingestion import ingest_file
@@ -270,4 +271,15 @@ def get_overview(session_id: str, table: Optional[str] = None) -> dict:
         tables_meta=state.tables,
         schema=schema,
         selected_table=table,
+    )
+
+
+@app.get("/api/sessions/{session_id}/event-insights")
+def get_event_insights(session_id: str) -> dict:
+    state = _get_session_or_404(session_id)
+    schema = get_resolved_schema(state)
+    return build_event_insights(
+        dataframes=state.dataframes,
+        tables_meta=state.tables,
+        schema=schema,
     )
