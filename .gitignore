@@ -1,0 +1,27 @@
+# Local data and untrusted upload directories
+data/
+uploads/
+backend/uploads/
+tmp_uploads/
+*.sqlite
+*.db
+
+# Python
+.venv/
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+node_modules/
+.next/
+.env
+.env.local
+
+# OS / IDE
+.DS_Store
+Thumbs.db
